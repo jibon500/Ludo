@@ -17,6 +17,7 @@ sealed interface AppRoute {
     @Serializable data object Withdraw : AppRoute
     @Serializable data object Transactions : AppRoute
     @Serializable data object Notifications : AppRoute
+    @Serializable data object Invite : AppRoute
     @Serializable data object Profile : AppRoute
     @Serializable data object Settings : AppRoute
     @Serializable data object Support : AppRoute

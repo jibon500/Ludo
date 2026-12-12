@@ -1,15 +1,20 @@
 require('dotenv').config();
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const SECRET = require('./secret');
-const { pool, bus, round2, initDb, adjust, tx } = require('./db');
+const { pool, bus, round2, initDb, adjust, tx, createNotification } = require('./db');
+const { initTelegram } = require('./telegram');
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '50kb' }));
+app.use(express.json({ limit: '5mb' }));
+const uploadsDir = path.join(__dirname, 'uploads', 'payments');
+try { fs.mkdirSync(uploadsDir, { recursive: true }); } catch (_) { }
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
@@ -33,22 +38,44 @@ const potOf = r => round2(r.fee * r.players.length);
 const commissionOf = r => round2(commissionPer(r) * r.players.length);
 const prizeOf = r => round2(potOf(r) - commissionOf(r));
 
-const view = r => ({
-  code: r.code,
-  status: r.status,
-  turn: r.turn,
-  dice: r.dice,
-  winner: r.winner,
-  deadline: r.deadline,
-  tierName: r.tierName,
-  fee: r.fee,
-  entryFee: r.fee,
-  pot: potOf(r),
-  commission: commissionOf(r),
-  prize: prizeOf(r),
-  prizePool: prizeOf(r),
-  players: r.players.map(p => ({ seat: p.seat, name: p.name, tokens: p.tokens, online: !!p.sid }))
-});
+const SEAT_LAYOUTS = {
+  2: [0, 2],       // Opposite corners: Red (Top-Left) vs Yellow (Bottom-Right)
+  3: [0, 1, 2],    // Clockwise: Red -> Green -> Yellow
+  4: [0, 1, 2, 3]  // Full board: Red -> Green -> Yellow -> Blue
+};
+
+function assignSeat(r) {
+  const layout = SEAT_LAYOUTS[r.playerCount] || [0, 1, 2, 3];
+  const used = new Set(r.players.map(p => p.seat));
+  return layout.find(seat => !used.has(seat)) ?? r.players.length;
+}
+
+const view = r => {
+  const activePlayer = r.players[r.turn];
+  return {
+    code: r.code,
+    status: r.status,
+    turn: activePlayer ? activePlayer.seat : 0,
+    dice: r.dice,
+    lastRoll: r.lastRoll || null,
+    winner: r.winner,
+    deadline: r.deadline,
+    tierName: r.tierName,
+    fee: r.fee,
+    entryFee: r.fee,
+    pot: potOf(r),
+    commission: commissionOf(r),
+    prize: prizeOf(r),
+    prizePool: prizeOf(r),
+    players: r.players.map(p => ({
+      seat: p.seat,
+      name: p.name,
+      tokens: p.tokens,
+      online: !!p.sid && !p.left,
+      left: !!p.left
+    }))
+  };
+};
 const push = r => io.to(r.code).emit('state', view(r));
 const movable = (r, p) =>
   r.dice == null ? [] : [0, 1, 2, 3].filter(i => (p.tokens[i] === -1 ? r.dice === 6 : p.tokens[i] + r.dice <= 56));
@@ -56,14 +83,20 @@ const movable = (r, p) =>
 function arm(r) {
   clearTimeout(r.timer);
   if (r.status !== 'playing') return;
-  const anyOnline = r.players.some(p => p.sid);
+  const anyOnline = r.players.some(p => p.sid && !p.left);
   r.deadline = Date.now() + TURN_MS;
   r.timer = setTimeout(() => auto(r), anyOnline ? TURN_MS : 400);
 }
 
 function next(r, extra) {
-  if (!extra) {
-    r.turn = (r.turn + 1) % r.players.length;
+  if (!r.players.length || !r.players.some(x => !x.left)) return;
+  const current = r.players[r.turn];
+  if (!extra || !current || current.left) {
+    let tries = 0;
+    do {
+      r.turn = (r.turn + 1) % r.players.length;
+      tries++;
+    } while (r.players[r.turn]?.left && tries < r.players.length);
     r.sixes = 0;
   }
   r.dice = null;
@@ -71,11 +104,47 @@ function next(r, extra) {
   push(r);
 }
 
+function forfeitPlayer(r, p) {
+  if (!r || !p || p.left || r.status !== 'playing') return;
+  const wasTurn = r.players[r.turn] === p;
+  p.left = true;
+  p.sid = null;
+  p.tokens = [-1, -1, -1, -1];
+  if (userRoom.get(p.uid) === r.code) userRoom.delete(p.uid);
+
+  const remaining = r.players.filter(x => !x.left);
+  if (remaining.length <= 1) {
+    if (remaining[0]) {
+      return finish(r, remaining[0]);
+    }
+    r.status = 'finished';
+    r.dice = null;
+    clearTimeout(r.timer);
+    rooms.delete(r.code);
+    return;
+  }
+
+  if (wasTurn) {
+    next(r, false);
+  } else {
+    push(r);
+  }
+}
+
 function auto(r) {
   if (r.status !== 'playing') return;
   const p = r.players[r.turn];
+  if (!p || p.left) return next(r, false);
+  if (!p.sid) {
+    p.offlineMisses = (p.offlineMisses || 0) + 1;
+    if (p.offlineMisses >= 2) {
+      return forfeitPlayer(r, p);
+    }
+  } else {
+    p.offlineMisses = 0;
+  }
   if (r.dice == null) roll(r, p);
-  if (r.status === 'playing' && r.players[r.turn] === p && r.dice != null) {
+  if (r.status === 'playing' && r.players[r.turn] === p && r.dice != null && r.sixes < 3) {
     const m = movable(r, p);
     if (m.length) move(r, p, m[0]);
   }
@@ -83,10 +152,14 @@ function auto(r) {
 
 function roll(r, p) {
   r.dice = 1 + Math.floor(Math.random() * 6);
+  r.rollSeq = (r.rollSeq || 0) + 1;
+  r.lastRoll = { seat: p.seat, value: r.dice, seq: r.rollSeq };
   r.sixes = r.dice === 6 ? r.sixes + 1 : 0;
   if (r.sixes === 3) {
-    r.dice = null;
-    return next(r, false);
+    clearTimeout(r.timer);
+    push(r);
+    r.timer = setTimeout(() => next(r, false), 900);
+    return;
   }
   if (!movable(r, p).length) {
     clearTimeout(r.timer);
@@ -105,7 +178,7 @@ function move(r, p, i) {
   if (np <= 50 && !SAFE.includes(abs(p.seat, np))) {
     const a = abs(p.seat, np);
     for (const o of r.players) {
-      if (o !== p) {
+      if (o !== p && !o.left) {
         o.tokens.forEach((x, k) => {
           if (x >= 0 && x <= 50 && abs(o.seat, x) === a) {
             o.tokens[k] = -1;
@@ -196,6 +269,16 @@ async function settle(r) {
       );
     });
     bus.emit('wallet', r.winnerUid);
+    if (prize > 0 && r.winnerUid) {
+      await createNotification(
+        r.winnerUid,
+        'Match Won!',
+        `Congratulations! You won ৳${prize} in ${r.tierName}.`,
+        'win',
+        '/wallet',
+        io
+      ).catch(() => {});
+    }
   } catch (e) {
     console.error('settle failed, retrying in 10s', r.code, e.message);
     r.settled = false;
@@ -216,6 +299,34 @@ async function refundAllHeld() {
 }
 
 // ---------- Automatic matchmaking (2, 3, or 4 players) ----------
+const lastMatchInviteAt = new Map(); // queueKey -> timestamp
+
+async function notifyMatchInvite({ initiatorUid, initiatorUsername, tier, playerCount }) {
+  try {
+    const queueKey = `${tier.id}:${playerCount}`;
+    const now = Date.now();
+    if (now - (lastMatchInviteAt.get(queueKey) || 0) < 45000) return;
+    lastMatchInviteAt.set(queueKey, now);
+
+    const [candidates] = await pool.query(
+      'SELECT id FROM users WHERE banned=0 AND id <> ? AND coins >= ? ORDER BY id DESC LIMIT 150',
+      [initiatorUid, Number(tier.fee)]
+    );
+    if (!candidates.length) return;
+
+    const title = `New ${playerCount}P Match Waiting (৳${Number(tier.fee)})`;
+    const body = `${initiatorUsername} started ${tier.name} (৳${Number(tier.fee)}) for ${playerCount} players. Tap to join now!`;
+    const link = `/match?tierId=${tier.id}&players=${playerCount}`;
+
+    for (const row of candidates) {
+      if (activeRoomOf(row.id) || userQueue.has(String(row.id))) continue;
+      await createNotification(row.id, title, body, 'match_invite', link, io).catch(() => {});
+    }
+  } catch (e) {
+    console.error('notifyMatchInvite error:', e.message);
+  }
+}
+
 function queueNotice(entry, event, data) {
   if (entry && entry.sid) io.to(entry.sid).emit(event, data);
 }
@@ -418,7 +529,15 @@ io.use(async (s, next) => {
 });
 
 function addPlayer(s, r) {
-  const p = { uid: s.user.id, name: s.user.username, seat: r.players.length, tokens: [-1, -1, -1, -1], sid: s.id };
+  const p = {
+    uid: s.user.id,
+    name: s.user.username,
+    seat: assignSeat(r),
+    tokens: [-1, -1, -1, -1],
+    sid: s.id,
+    left: false,
+    offlineMisses: 0
+  };
   r.players.push(p);
   s.join(r.code);
   s.room = r.code;
@@ -427,7 +546,9 @@ function addPlayer(s, r) {
 }
 
 function reattach(s, r, p) {
+  if (p.left) return;
   p.sid = s.id;
+  p.offlineMisses = 0;
   s.join(r.code);
   s.room = r.code;
   clearTimeout(r.cleanup);
@@ -515,6 +636,14 @@ io.on('connection', s => {
         players
       });
       broadcastQueueState(queueKey, 'searching');
+      if (q.length < playerCount) {
+        notifyMatchInvite({
+          initiatorUid: uid,
+          initiatorUsername: s.user.username,
+          tier,
+          playerCount
+        });
+      }
       runMatchmaking(queueKey);
 
       if (!queueTimers.has(queueKey)) {
@@ -550,7 +679,7 @@ io.on('connection', s => {
       const uid = s.user.id;
       const r = rooms.get(String((d && d.code) || '').toUpperCase());
       if (!r) return ack(cb)({ ok: false, error: 'Room not found' });
-      const me = r.players.find(x => x.uid === uid);
+      const me = r.players.find(x => x.uid === uid && !x.left);
       if (me) {
         reattach(s, r, me);
         return ack(cb)({ ok: true });
@@ -565,13 +694,15 @@ io.on('connection', s => {
     const r = rooms.get(s.room);
     if (!r) return ack(cb)({ ok: true });
     const uid = s.user.id;
-    const i = r.players.findIndex(x => x.uid === uid);
-    if (r.status === 'playing' && i >= 0) {
-      return ack(cb)({ ok: false, error: 'You cannot leave a running game' });
-    }
+    const p = r.players.find(x => x.uid === uid);
     s.leave(r.code);
     s.room = null;
     userRoom.delete(uid);
+    if (r.status === 'playing' && p && !p.left) {
+      forfeitPlayer(r, p);
+    } else if (p) {
+      p.sid = null;
+    }
     ack(cb)({ ok: true });
   });
 
@@ -579,15 +710,17 @@ io.on('connection', s => {
     const r = rooms.get(s.room);
     if (!r || r.status !== 'playing' || r.dice !== null) return;
     const p = r.players[r.turn];
-    if (p.uid !== s.user.id) return;
+    if (!p || p.left || p.uid !== s.user.id) return;
+    p.offlineMisses = 0;
     roll(r, p);
   });
 
   s.on('move_token', i => {
     const r = rooms.get(s.room);
-    if (!r || r.status !== 'playing' || r.dice === null) return;
+    if (!r || r.status !== 'playing' || r.dice === null || r.sixes >= 3) return;
     const p = r.players[r.turn];
-    if (p.uid !== s.user.id || !movable(r, p).includes(i)) return;
+    if (!p || p.left || p.uid !== s.user.id || !movable(r, p).includes(i)) return;
+    p.offlineMisses = 0;
     clearTimeout(r.timer);
     move(r, p, i);
   });
@@ -611,7 +744,14 @@ io.on('connection', s => {
         return { g, bal };
       });
       ack(cb)({ ok: true, coins: out.bal });
-      io.to(s.room).emit('gift', { from: s.user.username, name: out.g.name, icon: out.g.icon });
+      bus.emit('wallet', s.user.id);
+      io.to(s.room).emit('gift', {
+        from: s.user.username,
+        giftId: out.g.id,
+        name: out.g.name,
+        icon: out.g.icon,
+        price: Number(out.g.price)
+      });
     } catch (e) {
       ack(cb)({ ok: false, error: e.message === 'Insufficient balance' ? 'Not enough coins' : e.message });
     }
@@ -636,6 +776,7 @@ io.on('connection', s => {
 
 initDb()
   .then(refundAllHeld)
+  .then(() => initTelegram(io))
   .then(() => server.listen(process.env.PORT || 3000, () => console.log('Ludo server on', process.env.PORT || 3000)))
   .catch(e => {
     console.error('Startup error:', e.message);

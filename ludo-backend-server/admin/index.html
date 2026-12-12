@@ -202,6 +202,23 @@ tbody tr:hover{background:rgba(30,41,59,.35)}
   border:1px solid var(--pri2);padding:11px 16px;border-radius:12px;
   display:none;z-index:80;box-shadow:0 12px 30px rgba(0,0,0,.45);font-weight:600;
 }
+.pay-row{
+  display:flex;gap:8px;flex-wrap:wrap;align-items:center;
+  padding:10px;border:1px solid var(--line);border-radius:12px;
+  background:rgba(15,23,42,.5);margin-bottom:8px;
+}
+.pay-thumb{
+  width:42px;height:42px;border-radius:10px;object-fit:cover;
+  border:1px solid var(--line);background:rgba(30,41,59,.8);
+}
+.tg-link-box{
+  display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+  background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);
+  padding:12px;border-radius:12px;margin-top:10px;
+}
+.tg-link-box code{
+  font-family:ui-monospace,monospace;font-size:12.5px;word-break:break-all;color:#6ee7b7;flex:1;
+}
 
 @media(max-width:920px){
   .shell{grid-template-columns:1fr}
@@ -305,6 +322,7 @@ const TABS=[
   ['users','👥','ইউজার ও ডিলিট'],
   ['tiers','🎮','গেম ও কমিশন %'],
   ['sup','💬','সাপোর্ট চ্যাট'],
+  ['tg','📱','টেলিগ্রাম বট'],
   ['notif','🔔','নোটিফিকেশন'],
   ['hist','📜','সকল হিস্টোরি'],
   ['gifts','🎁','গিফট ক্যাটালগ'],
@@ -648,6 +666,82 @@ const VIEWS={
     const ro=$('#ro-t');if(ro)ro.onclick=async()=>{await api(`/support/threads/${cur.id}/reopen`,'POST');toast('থ্রেড পুনরায় ওপেন হয়েছে');show()};
   },
 
+  async tg(m){
+    const s=await api('/telegram');
+    const statusPill=s.connected
+      ? `<span class="pill approved">Connected (${esc(s.adminName||s.adminChatId)})</span>`
+      : s.hasToken
+        ? `<span class="pill pending">অপেক্ষমাণ (টেলিগ্রামে Start চাপুন)</span>`
+        : `<span class="pill rejected">সংযুক্ত নয়</span>`;
+    m.innerHTML=`
+      <div class="box">
+        <div class="box-head">
+          <h2>টেলিগ্রাম লাইভ সাপোর্ট বট কানেকশন</h2>
+          ${statusPill}
+        </div>
+        <p class="mut" style="margin-top:0">এখানে আপনার টেলিগ্রাম বট টোকেন ও বট ইউজারনেম দিয়ে <strong>Connect</strong> করুন। এরপর টেলিগ্রামে গিয়ে বটে <strong>Start</strong> চাপলেই আপনার টেলিগ্রাম অ্যাকাউন্টটি অ্যাডমিন হিসেবে যুক্ত হয়ে যাবে। অ্যাপ থেকে যেকোনো ইউজার Live Support মেসেজ দিলে সরাসরি আপনার টেলিগ্রামে চলে আসবে এবং সেখান থেকেই <strong>↩️ Reply</strong> ও <strong>🔒 Close</strong> বাটনে কাজ করবে।</p>
+        <div class="form-grid">
+          <label>Bot Token (@BotFather থেকে)<input id="tg-tok" placeholder="${s.maskedToken?esc(s.maskedToken)+' (নতুন টোকেন দিতে চাইলে লিখুন)':'123456789:AAF...'}"></label>
+          <label>Bot Username<input id="tg-user" value="${esc(s.botUsername||'')}" placeholder="LudoSupportBot"></label>
+          <label>Admin Chat ID (ঐচ্ছিক - Start চাপলে অটো সেট হবে)<input id="tg-cid" value="${esc(s.adminChatId||'')}" placeholder="Auto via pairing link"></label>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button id="tg-conn" class="ok">সেভ ও কানেক্ট করুন</button>
+          ${s.connected?`<button id="tg-test" class="gold">🔔 টেস্ট মেসেজ পাঠান</button>`:''}
+          ${s.hasToken||s.connected?`<button id="tg-disc" class="bad">ডিসকানেক্ট করুন</button>`:''}
+        </div>
+        ${s.connectLink?`
+          <div class="tg-link-box">
+            <div>
+              <strong>অ্যাডমিন পেয়ারিং লিংক:</strong><br>
+              <span class="mut" style="font-size:12px">এই লিংকটি আপনার টেলিগ্রাম অ্যাপে খুলে Start বাটনে ক্লিক করুন (কোড: ${esc(s.connectCode)})</span>
+            </div>
+            <code>${esc(s.connectLink)}</code>
+            <button class="sm ghost" id="tg-copy">কপি</button>
+            <a href="${esc(s.connectLink)}" target="_blank" rel="noopener"><button class="sm" type="button">টেলিগ্রামে খুলুন</button></a>
+          </div>
+        `:''}
+      </div>
+      <div class="box">
+        <h2>টেলিগ্রাম থেকে সাপোর্ট পরিচালনার নিয়ম</h2>
+        <ul class="mut" style="margin:0;padding-left:18px;display:grid;gap:6px">
+          <li>১. ইউজার অ্যাপ থেকে Live Support মেসেজ পাঠালে আপনার যুক্ত টেলিগ্রামে সাথে সাথে মেসেজ যাবে।</li>
+          <li>২. মেসেজের নিচে <strong>↩️ Reply</strong> ও <strong>🔒 Close</strong> দুটি বাটন থাকবে।</li>
+          <li>৩. <strong>↩️ Reply</strong> বাটনে ক্লিক করে উত্তর লিখলে (অথবা সরাসরি মেসেজে Telegram Swipe-Reply করলে) ইউজারের অ্যাপে সাথে সাথে লাইভ রিপ্লাই পৌঁছে যাবে।</li>
+          <li>৪. <strong>🔒 Close</strong> বাটনে ক্লিক করলে কনভার্সেশনটি ক্লোজ হয়ে যাবে এবং ইউজার আর ওই থ্রেডে মেসেজ পাঠাতে পারবে না।</li>
+        </ul>
+      </div>`;
+
+    $('#tg-conn').onclick=async()=>{
+      const btn=$('#tg-conn');
+      btn.disabled=true;
+      try{
+        await api('/telegram/connect','POST',{
+          botToken:$('#tg-tok').value.trim(),
+          botUsername:$('#tg-user').value.trim(),
+          adminChatId:$('#tg-cid').value.trim()
+        });
+        toast('টেলিগ্রাম বট আপডেট হয়েছে! এবার পেয়ারিং লিংকে Start চাপুন ✔');
+        show();
+      }catch(er){
+        toast(er.message,true);
+        btn.disabled=false;
+      }
+    };
+    const cp=$('#tg-copy');
+    if(cp) cp.onclick=()=>{navigator.clipboard?.writeText(s.connectLink);toast('লিংক কপি হয়েছে ✔')};
+    const tst=$('#tg-test');
+    if(tst) tst.onclick=async()=>{
+      try{await api('/telegram/test','POST');toast('আপনার টেলিগ্রামে টেস্ট মেসেজ পাঠানো হয়েছে ✔')}
+      catch(er){toast(er.message,true)}
+    };
+    const dc=$('#tg-disc');
+    if(dc) dc.onclick=async()=>{
+      try{await api('/telegram/disconnect','POST');toast('টেলিগ্রাম ডিসকানেক্ট হয়েছে');show()}
+      catch(er){toast(er.message,true)}
+    };
+  },
+
   async notif(m){
     m.innerHTML=`
       <div class="box">
@@ -767,15 +861,76 @@ const VIEWS={
 
   async set(m){
     const s=await api('/settings');
-    const acc=(a={})=>`<div class="row pa"><input class="m" placeholder="bKash" value="${esc(a.method)}" style="width:110px"><input class="nu" placeholder="01XXXXXXXXX" value="${esc(a.number)}" style="width:155px"><input class="no" placeholder="Personal / Send Money" value="${esc(a.note)}" style="flex:1"><button class="sm bad" data-a="rm">✕</button></div>`;
+    const levels=(Array.isArray(s.referral_levels)&&s.referral_levels.length)
+      ? s.referral_levels
+      : [{level:1,bonus:s.referral_bonus||20},{level:2,bonus:10},{level:3,bonus:5}];
+    const wmItems=(Array.isArray(s.withdraw_method_items)&&s.withdraw_method_items.length)
+      ? s.withdraw_method_items
+      : (s.withdraw_methods||['bKash','Nagad']).map(x=>({method:x,note:'',imageUrl:''}));
+
+    const lvlRow=(lv,i)=>`
+      <div class="row rl-row" style="margin-bottom:6px">
+        <span style="min-width:74px;font-weight:600">Level ${i+1}</span>
+        <input class="rl-b" type="number" min="0" step="0.01" value="${lv.bonus??0}" style="width:120px" placeholder="Bonus">
+        <button class="sm bad" type="button" data-a="rm-lvl">✕</button>
+      </div>`;
+
+    const imgPreview=url=>url
+      ? `<img class="pay-thumb" src="${esc(url)}" alt="logo">`
+      : `<div class="pay-thumb" style="display:grid;place-items:center;font-size:18px;color:var(--mut)">💳</div>`;
+
+    const acc=(a={})=>`
+      <div class="pay-row pa">
+        ${imgPreview(a.imageUrl)}
+        <input class="m" placeholder="bKash / Nagad" value="${esc(a.method)}" style="width:120px">
+        <input class="nu" placeholder="01XXXXXXXXX" value="${esc(a.number)}" style="width:150px">
+        <input class="no" placeholder="Personal / Agent" value="${esc(a.note)}" style="min-width:140px;flex:1">
+        <input class="iu" type="hidden" value="${esc(a.imageUrl||'')}">
+        <label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+          <input class="ifile" type="file" accept="image/*" style="display:none">
+          <span class="pill promo" style="cursor:pointer">🖼️ ছবি আপলোড</span>
+        </label>
+        <button class="sm ghost" type="button" data-a="clr-img" title="ছবি সরান">ছবি ✕</button>
+        <button class="sm bad" type="button" data-a="rm">✕</button>
+      </div>`;
+
+    const wmRow=(w={})=>`
+      <div class="pay-row wmr">
+        ${imgPreview(w.imageUrl)}
+        <input class="wm-m" placeholder="bKash / Nagad" value="${esc(w.method)}" style="width:130px">
+        <input class="wm-n" placeholder="নোট (যেমন: মিনিট ১০-৩০)" value="${esc(w.note||'')}" style="min-width:150px;flex:1">
+        <input class="iu" type="hidden" value="${esc(w.imageUrl||'')}">
+        <label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+          <input class="ifile" type="file" accept="image/*" style="display:none">
+          <span class="pill promo" style="cursor:pointer">🖼️ ছবি আপলোড</span>
+        </label>
+        <button class="sm ghost" type="button" data-a="clr-img" title="ছবি সরান">ছবি ✕</button>
+        <button class="sm bad" type="button" data-a="rm">✕</button>
+      </div>`;
+
     m.innerHTML=`
       <div class="box">
-        <h2>অ্যাডমিন কমিশন ও বোনাস নীতি</h2>
+        <h2>অ্যাডমিন কমিশন, সাইন-আপ বোনাস ও রেফার সিস্টেম</h2>
         <div class="form-grid">
           <label>ন্যূনতম অ্যাডমিন কমিশন (%)<input id="min_commission_percent" type="number" min="0.5" max="50" step="0.1" value="${s.min_commission_percent||5}"></label>
           <label>সাইন-আপ বোনাস ৳<input id="signup_bonus" type="number" min="0" step="0.01" value="${s.signup_bonus}"></label>
-          <label>রেফারেল বোনাস ৳<input id="referral_bonus" type="number" min="0" step="0.01" value="${s.referral_bonus}"></label>
+          <label>রেফারেল সিস্টেম মোড<select id="referral_mode">
+            <option value="single" ${s.referral_mode==='single'?'selected':''}>Single Mode (১ লেভেল বোনাস)</option>
+            <option value="multi" ${s.referral_mode==='multi'?'selected':''}>Multi-Level Mode (মাল্টিপল লেভেল কমিশন)</option>
+          </select></label>
+          <label>বোনাসের ধরন<select id="referral_bonus_type">
+            <option value="fixed" ${s.referral_bonus_type==='fixed'?'selected':''}>নির্দিষ্ট টাকা (৳ Fixed)</option>
+            <option value="percent" ${s.referral_bonus_type==='percent'?'selected':''}>প্রথম ডিপোজিটের % (Percent)</option>
+          </select></label>
+          <label>Single মোড বোনাস (৳ বা %)<input id="referral_bonus" type="number" min="0" step="0.01" value="${s.referral_bonus}"></label>
           <label>রেফার বোনাস প্রদানের সময়<select id="referral_on"><option value="first_deposit" ${s.referral_on==='first_deposit'?'selected':''}>প্রথম ডিপোজিট অ্যাপ্রুভ হলে</option><option value="signup" ${s.referral_on==='signup'?'selected':''}>সাইন-আপের সাথে সাথে</option></select></label>
+        </div>
+        <div id="multi-lvl-wrap" style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(15,23,42,.4);${s.referral_mode==='multi'?'':'display:none'}">
+          <div class="box-head" style="margin-bottom:8px">
+            <strong style="font-size:13.5px">মাল্টি-লেভেল কমিশন তালিকা (সর্বোচ্চ ৫ লেভেল)</strong>
+            <button class="ghost sm" type="button" id="add-lvl">+ লেভেল যোগ করুন</button>
+          </div>
+          <div id="rl-list">${levels.map((lv,i)=>lvlRow(lv,i)).join('')}</div>
         </div>
       </div>
       <div class="box">
@@ -786,13 +941,17 @@ const VIEWS={
           <label>সর্বনিম্ন উইথড্র ৳<input id="min_withdraw" type="number" value="${s.min_withdraw}"></label>
           <label>সর্বোচ্চ উইথড্র ৳<input id="max_withdraw" type="number" value="${s.max_withdraw}"></label>
           <label>উইথড্রের আগে ১টি ডিপোজিট বাধ্যতামূলক<select id="wrd"><option value="1" ${s.withdraw_requires_deposit?'selected':''}>হ্যাঁ (নিরাপদ)</option><option value="0" ${!s.withdraw_requires_deposit?'selected':''}>না</option></select></label>
-          <label>উইথড্র মাধ্যম (কমা দিয়ে)<input id="wm" value="${esc((s.withdraw_methods||[]).join(', '))}"></label>
         </div>
       </div>
       <div class="box">
-        <h2>ডিপোজিট পেমেন্ট নম্বর (প্লেয়াররা যেখানে টাকা পাঠাবে)</h2>
+        <h2>ডিপোজিট পেমেন্ট মাধ্যম ও ছবি (bKash / Nagad ইত্যাদি)</h2>
         <div id="pa">${(s.pay_accounts||[]).map(acc).join('')}</div>
-        <button class="ghost sm" id="addpa">+ পেমেন্ট নম্বর যোগ করুন</button>
+        <button class="ghost sm" type="button" id="addpa">+ ডিপোজিট নম্বর যোগ করুন</button>
+      </div>
+      <div class="box">
+        <h2>উইথড্র পেমেন্ট মাধ্যম ও ছবি (bKash / Nagad ইত্যাদি)</h2>
+        <div id="wm-list">${wmItems.map(wmRow).join('')}</div>
+        <button class="ghost sm" type="button" id="addwm">+ উইথড্র মাধ্যম যোগ করুন</button>
       </div>
       <div class="box">
         <h2>অ্যাপের জরুরি নোটিশ ব্যানার</h2>
@@ -800,27 +959,98 @@ const VIEWS={
       </div>
       <button id="save" style="padding:12px 24px">সব সেটিংস সেভ করুন</button>`;
 
+    const reindexLevels=()=>{
+      [...document.querySelectorAll('#rl-list .rl-row')].forEach((r,i)=>{
+        r.querySelector('span').textContent=`Level ${i+1}`;
+      });
+    };
+    $('#referral_mode').onchange=()=>{
+      $('#multi-lvl-wrap').style.display=$('#referral_mode').value==='multi'?'block':'none';
+    };
+    $('#add-lvl').onclick=()=>{
+      const count=document.querySelectorAll('#rl-list .rl-row').length;
+      if(count>=5){toast('সর্বোচ্চ ৫টি লেভেল রাখা যাবে',true);return;}
+      $('#rl-list').insertAdjacentHTML('beforeend',lvlRow({bonus:5},count));
+      reindexLevels();
+    };
+    $('#rl-list').onclick=e=>{
+      const b=e.target.closest('[data-a="rm-lvl"]');
+      if(!b) return;
+      if(document.querySelectorAll('#rl-list .rl-row').length<=1){toast('কমপক্ষে ১টি লেভেল রাখতে হবে',true);return;}
+      b.closest('.rl-row').remove();
+      reindexLevels();
+    };
+
+    const bindRowEvents=(container)=>{
+      container.onclick=e=>{
+        const rm=e.target.closest('[data-a="rm"]');
+        if(rm){rm.closest('.pay-row').remove();return;}
+        const clr=e.target.closest('[data-a="clr-img"]');
+        if(clr){
+          const row=clr.closest('.pay-row');
+          row.querySelector('.iu').value='';
+          const old=row.querySelector('.pay-thumb');
+          if(old) old.outerHTML='<div class="pay-thumb" style="display:grid;place-items:center;font-size:18px;color:var(--mut)">💳</div>';
+        }
+      };
+      container.onchange=async e=>{
+        const inp=e.target.closest('.ifile');
+        if(!inp || !inp.files || !inp.files[0]) return;
+        const file=inp.files[0];
+        if(file.size>2.5*1024*1024){toast('ছবির সাইজ ২.৫ MB এর কম হতে হবে',true);return;}
+        const row=inp.closest('.pay-row');
+        const reader=new FileReader();
+        reader.onload=async()=>{
+          try{
+            const res=await api('/upload-payment-image','POST',{dataUrl:reader.result,filename:file.name});
+            row.querySelector('.iu').value=res.imageUrl;
+            const thumb=row.querySelector('.pay-thumb');
+            if(thumb) thumb.outerHTML=`<img class="pay-thumb" src="${esc(res.imageUrl)}" alt="logo">`;
+            toast('ছবি আপলোড হয়েছে ✔ (সেভ বাটনে চাপ দিন)');
+          }catch(er){toast(er.message,true)}
+        };
+        reader.readAsDataURL(file);
+      };
+    };
+
     $('#addpa').onclick=()=>$('#pa').insertAdjacentHTML('beforeend',acc());
-    $('#pa').onclick=e=>{if(e.target.dataset.a==='rm')e.target.closest('.pa').remove()};
+    $('#addwm').onclick=()=>$('#wm-list').insertAdjacentHTML('beforeend',wmRow());
+    bindRowEvents($('#pa'));
+    bindRowEvents($('#wm-list'));
+
     $('#save').onclick=async()=>{
       try{
+        const referralLevels=[...document.querySelectorAll('#rl-list .rl-row')].map((r,i)=>({
+          level:i+1,
+          bonus:Number(r.querySelector('.rl-b').value||0)
+        }));
+        const wmPayload=[...document.querySelectorAll('#wm-list .wmr')].map(r=>({
+          method:r.querySelector('.wm-m').value.trim(),
+          note:r.querySelector('.wm-n').value.trim(),
+          imageUrl:r.querySelector('.iu').value.trim()
+        })).filter(x=>x.method);
         await api('/settings','PUT',{
           min_commission_percent:$('#min_commission_percent').value,
           signup_bonus:$('#signup_bonus').value,
           referral_bonus:$('#referral_bonus').value,
+          referral_mode:$('#referral_mode').value,
+          referral_bonus_type:$('#referral_bonus_type').value,
+          referral_levels:referralLevels,
           referral_on:$('#referral_on').value,
           min_deposit:$('#min_deposit').value,
           max_deposit:$('#max_deposit').value,
           min_withdraw:$('#min_withdraw').value,
           max_withdraw:$('#max_withdraw').value,
           withdraw_requires_deposit:$('#wrd').value==='1',
-          withdraw_methods:$('#wm').value.split(',').map(x=>x.trim()).filter(Boolean),
+          withdraw_method_items:wmPayload,
+          withdraw_methods:wmPayload.map(x=>x.method),
           notice:$('#notice').value,
-          pay_accounts:[...document.querySelectorAll('.pa')].map(r=>({
-            method:r.querySelector('.m').value,
-            number:r.querySelector('.nu').value,
-            note:r.querySelector('.no').value
-          }))
+          pay_accounts:[...document.querySelectorAll('#pa .pa')].map(r=>({
+            method:r.querySelector('.m').value.trim(),
+            number:r.querySelector('.nu').value.trim(),
+            note:r.querySelector('.no').value.trim(),
+            imageUrl:r.querySelector('.iu').value.trim()
+          })).filter(a=>a.method&&a.number)
         });
         toast('সব সেটিংস সেভ হয়েছে ✔');
       }catch(er){toast(er.message,true)}

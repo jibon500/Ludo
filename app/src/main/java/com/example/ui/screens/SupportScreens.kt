@@ -328,8 +328,8 @@ fun SupportThreadsScreen(
 
                     item {
                         ServerCapabilityNoticeCard(
-                            title = "Support Sync & Admin Inbox Note",
-                            description = "Connected to /api/support/threads on https://ludo.8com.shop. Note: while /api/admin/support/threads exists on the server, the web /admin/ panel HTML does not yet show a Support Inbox tab for admins to view and reply from the browser."
+                            title = "Live Support via Web & Telegram",
+                            description = "Messages sync directly with https://ludo.8com.shop Admin Panel and connected Admin Telegram support for fast two-way replies."
                         )
                     }
                 }
@@ -433,6 +433,8 @@ fun SupportChatScreen(
     onBack: () -> Unit
 ) {
     val thread = uiState.supportThreads.firstOrNull { it.id == threadId }
+    val isClosed = thread?.status.equals("closed", ignoreCase = true) ||
+        thread?.status.equals("resolved", ignoreCase = true)
     val messages = uiState.supportMessages
     val listState = rememberLazyListState()
     var composerText by remember { mutableStateOf("") }
@@ -559,7 +561,9 @@ fun SupportChatScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            if (!uiState.supportSendError.isNullOrBlank()) {
+                            if (isClosed) {
+                                InlineErrorBanner(message = "This support ticket is closed. Start a new chat if you need more help.")
+                            } else if (!uiState.supportSendError.isNullOrBlank()) {
                                 InlineErrorBanner(message = uiState.supportSendError)
                             }
                             Row(
@@ -573,23 +577,23 @@ fun SupportChatScreen(
                                         composerText = it
                                         if (uiState.supportSendError != null) onClearErrors()
                                     },
-                                    placeholder = { Text("Type your reply…") },
+                                    placeholder = { Text(if (isClosed) "Ticket closed" else "Type your reply…") },
                                     maxLines = 4,
-                                    enabled = !uiState.isSendingSupportMessage,
+                                    enabled = !isClosed && !uiState.isSendingSupportMessage,
                                     colors = ludoFieldColors(),
                                     modifier = Modifier.weight(1f).testTag("support_chat_input")
                                 )
                                 Surface(
                                     onClick = {
-                                        if (composerText.isNotBlank() && !uiState.isSendingSupportMessage) {
+                                        if (!isClosed && composerText.isNotBlank() && !uiState.isSendingSupportMessage) {
                                             onSendMessage(threadId, composerText) {
                                                 composerText = ""
                                             }
                                         }
                                     },
-                                    enabled = composerText.isNotBlank() && !uiState.isSendingSupportMessage,
+                                    enabled = !isClosed && composerText.isNotBlank() && !uiState.isSendingSupportMessage,
                                     shape = CircleShape,
-                                    color = if (composerText.isNotBlank() && !uiState.isSendingSupportMessage) {
+                                    color = if (!isClosed && composerText.isNotBlank() && !uiState.isSendingSupportMessage) {
                                         ElectricBlue
                                     } else {
                                         NavySurfaceElevated

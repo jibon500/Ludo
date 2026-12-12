@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -130,6 +131,7 @@ fun HomeScreen(
     onPlayerCountSelect: (Int) -> Unit,
     onTierSelect: (Int, Int) -> Unit,
     onWalletClick: () -> Unit,
+    onInviteClick: () -> Unit,
     onTransactionsClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     onProfileClick: () -> Unit,
@@ -531,10 +533,10 @@ fun HomeScreen(
                         }
                     }
 
-                    // 3-Column Quick Shortcuts: Wallet / Profile / Help
+                    // Quick Shortcuts: Wallet / Invite / Profile / Help
                     item {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             HomeColorfulTile(
@@ -545,6 +547,15 @@ fun HomeScreen(
                                 iconTint = GoldPrimary,
                                 onClick = onWalletClick,
                                 modifier = Modifier.weight(1f).testTag("menu_wallet")
+                            )
+                            HomeColorfulTile(
+                                title = "Invite",
+                                icon = Icons.Filled.GroupAdd,
+                                borderColor = CyanAccent,
+                                bgBrush = Brush.verticalGradient(listOf(Color(0xFF0A334B), NavySurface)),
+                                iconTint = CyanAccent,
+                                onClick = onInviteClick,
+                                modifier = Modifier.weight(1f).testTag("menu_invite")
                             )
                             HomeColorfulTile(
                                 title = "Profile",

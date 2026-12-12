@@ -24,8 +24,11 @@ In /www/wwwroot/ludo-game/:
 Then restart the Node.js project in aaPanel.
 
 5. KEY FEATURES INCLUDED
-- Sign Up: username, unique email, password + confirmPassword validation, referral code
+- Sign Up: username, unique email, password + confirmPassword validation, referral code + automatic signup bonus
 - Forgot Password & Reset via Gmail 6-digit verification code (/api/forgot-password, /api/reset-password)
-- Automatic 2, 3, and 4 player live Ludo matchmaking (matchmaking_join { tierId, playerCount })
+- Automatic 2, 3, and 4 player live Ludo matchmaking (matchmaking_join { tierId, playerCount }) + live match invite alerts
 - Mandatory Admin Commission % enforced on every game tier (no free / 0% commission games allowed)
-- Modern Admin Panel (/admin): User delete + balance adjust + ban, Deposits/Withdrawals approval, Notification broadcast & history, Full Wallet/Match/Gift history, Live Support Inbox, Gifts & Settings
+- Single & Multi-Level Referral Commission system (up to 5 levels, fixed or %) + dedicated /api/referral dashboard
+- Deposit & Withdraw methods (bKash / Nagad) with admin image uploads (/uploads/payments/)
+- Starter in-game gifts starting from ৳2 and ৳3 (up to ৳100)
+- Modern Admin Panel (/admin): Telegram Support Bot pairing (2-way Reply & Close buttons), Payment image upload, Multi-level Referral settings, User delete + balance adjust + ban, Deposits/Withdrawals approval, Notification broadcast, Full History, Live Support Inbox, Gifts & Settings

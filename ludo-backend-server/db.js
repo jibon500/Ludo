@@ -15,9 +15,16 @@ const round2 = x => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 
 // ---------- Settings (editable from Admin Panel) ----------
 const DEFAULTS = {
-  signup_bonus: 0,
-  referral_bonus: 0,
+  signup_bonus: 20,
+  referral_bonus: 20,
   referral_on: 'first_deposit',
+  referral_mode: 'single', // 'single' | 'multi'
+  referral_bonus_type: 'fixed', // 'fixed' | 'percent'
+  referral_levels: [
+    { level: 1, bonus: 20 },
+    { level: 2, bonus: 10 },
+    { level: 3, bonus: 5 }
+  ],
   min_deposit: 50,
   max_deposit: 50000,
   min_withdraw: 100,
@@ -26,7 +33,18 @@ const DEFAULTS = {
   min_commission_percent: 5,
   pay_accounts: [],
   withdraw_methods: ['bKash', 'Nagad'],
-  notice: ''
+  withdraw_method_items: [
+    { method: 'bKash', note: 'Personal / Agent bKash', imageUrl: '' },
+    { method: 'Nagad', note: 'Personal / Agent Nagad', imageUrl: '' }
+  ],
+  notice: '',
+  telegram_bot_token: '',
+  telegram_bot_username: '',
+  telegram_admin_chat_id: '',
+  telegram_admin_name: '',
+  telegram_connected: 0,
+  telegram_connect_code: '',
+  gifts_v2_seeded: 0
 };
 const NUM_KEYS = [
   'signup_bonus',
@@ -36,15 +54,21 @@ const NUM_KEYS = [
   'min_withdraw',
   'max_withdraw',
   'withdraw_requires_deposit',
-  'min_commission_percent'
+  'min_commission_percent',
+  'telegram_connected',
+  'gifts_v2_seeded'
 ];
-const JSON_KEYS = ['pay_accounts', 'withdraw_methods'];
+const JSON_KEYS = ['pay_accounts', 'withdraw_methods', 'withdraw_method_items', 'referral_levels'];
 
 let cache = null;
 async function getSettings() {
   if (cache && Date.now() - cache.at < 3000) return cache.data;
   const [rows] = await pool.query('SELECT k,v FROM settings');
-  const data = { ...DEFAULTS };
+  const data = {
+    ...DEFAULTS,
+    referral_levels: DEFAULTS.referral_levels.map(x => ({ ...x })),
+    withdraw_method_items: DEFAULTS.withdraw_method_items.map(x => ({ ...x }))
+  };
   for (const { k, v } of rows) {
     if (!(k in DEFAULTS)) continue;
     if (NUM_KEYS.includes(k)) data[k] = Number(v);
@@ -55,6 +79,50 @@ async function getSettings() {
   if (!(Number(data.min_commission_percent) > 0)) {
     data.min_commission_percent = 5;
   }
+  if (!['single', 'multi'].includes(data.referral_mode)) {
+    data.referral_mode = 'single';
+  }
+  if (!['fixed', 'percent'].includes(data.referral_bonus_type)) {
+    data.referral_bonus_type = 'fixed';
+  }
+  if (!Array.isArray(data.referral_levels) || !data.referral_levels.length) {
+    data.referral_levels = [{ level: 1, bonus: Number(data.referral_bonus) || 0 }];
+  } else {
+    data.referral_levels = data.referral_levels
+      .slice(0, 5)
+      .map((item, idx) => ({
+        level: idx + 1,
+        bonus: Math.max(0, round2(Number(item && item.bonus) || 0))
+      }));
+  }
+  // Keep withdraw_methods and withdraw_method_items synchronized
+  if (Array.isArray(data.withdraw_method_items) && data.withdraw_method_items.length) {
+    data.withdraw_method_items = data.withdraw_method_items
+      .filter(x => x && String(x.method || '').trim())
+      .map(x => ({
+        method: String(x.method).trim().slice(0, 24),
+        note: String(x.note || '').trim().slice(0, 80),
+        imageUrl: String(x.imageUrl || '').trim().slice(0, 300)
+      }));
+    data.withdraw_methods = data.withdraw_method_items.map(x => x.method);
+  } else if (Array.isArray(data.withdraw_methods)) {
+    data.withdraw_methods = data.withdraw_methods.map(x => String(x || '').trim()).filter(Boolean);
+    data.withdraw_method_items = data.withdraw_methods.map(m => ({
+      method: m,
+      note: '',
+      imageUrl: ''
+    }));
+  }
+  if (Array.isArray(data.pay_accounts)) {
+    data.pay_accounts = data.pay_accounts
+      .filter(a => a && String(a.method || '').trim() && String(a.number || '').trim())
+      .map(a => ({
+        method: String(a.method).trim().slice(0, 24),
+        number: String(a.number).trim().slice(0, 24),
+        note: String(a.note || '').trim().slice(0, 80),
+        imageUrl: String(a.imageUrl || '').trim().slice(0, 300)
+      }));
+  }
   cache = { at: Date.now(), data };
   return data;
 }
@@ -62,9 +130,13 @@ async function getSettings() {
 async function saveSettings(obj) {
   for (const [k, val] of Object.entries(obj)) {
     if (!(k in DEFAULTS)) continue;
-    const v = JSON_KEYS.includes(k) ? JSON.stringify(val) : String(val);
+    const v = JSON_KEYS.includes(k) ? JSON.stringify(val) : String(val ?? '');
     await pool.query('INSERT INTO settings(k,v) VALUES(?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, v]);
   }
+  cache = null;
+}
+
+function clearSettingsCache() {
   cache = null;
 }
 
@@ -95,6 +167,97 @@ async function tx(fn) {
   } finally {
     c.release();
   }
+}
+
+async function createNotification(uid, title, body, type = 'info', link = null, io = null) {
+  const safeTitle = String(title || '').slice(0, 120);
+  const safeBody = String(body || '').slice(0, 500);
+  const safeType = String(type || 'info').slice(0, 32);
+  const safeLink = link ? String(link).slice(0, 200) : null;
+  const [nr] = await pool.query(
+    'INSERT INTO notifications(user_id,title,body,type,link) VALUES(?,?,?,?,?)',
+    [uid, safeTitle, safeBody, safeType, safeLink]
+  );
+  const notification = {
+    id: nr.insertId,
+    title: safeTitle,
+    body: safeBody,
+    type: safeType,
+    link: safeLink,
+    readAt: null,
+    createdAt: new Date().toISOString()
+  };
+  if (io) io.to('u' + uid).emit('notification', notification);
+  return notification;
+}
+
+// ---------- Single / Multi-Level Referral Distribution ----------
+async function distributeReferralRewards(c, { triggerUserId, triggerUsername, source, baseAmount = 0, settings }) {
+  const S = settings || (await getSettings());
+  const [[u]] = await c.query(
+    'SELECT id, referred_by, referral_paid FROM users WHERE id=? FOR UPDATE',
+    [triggerUserId]
+  );
+  if (!u || !u.referred_by || u.referral_paid) return [];
+
+  const isMulti = S.referral_mode === 'multi';
+  const configuredLevels = Array.isArray(S.referral_levels) && S.referral_levels.length
+    ? S.referral_levels
+    : [{ level: 1, bonus: Number(S.referral_bonus) || 0 }];
+
+  const levelAmounts = isMulti
+    ? configuredLevels.map(x => Number(x.bonus) || 0)
+    : [Number(S.referral_bonus) > 0 ? Number(S.referral_bonus) : (Number(configuredLevels[0]?.bonus) || 0)];
+
+  if (!levelAmounts.some(v => v > 0)) return [];
+
+  const payouts = [];
+  const visited = new Set([Number(triggerUserId)]);
+  let currentParentId = u.referred_by;
+
+  for (let i = 0; i < levelAmounts.length; i++) {
+    if (!currentParentId || visited.has(Number(currentParentId))) break;
+    visited.add(Number(currentParentId));
+
+    const [[ancestor]] = await c.query(
+      'SELECT id, username, referred_by, banned FROM users WHERE id=? FOR UPDATE',
+      [currentParentId]
+    );
+    if (!ancestor) break;
+
+    const lvlNum = i + 1;
+    const rawVal = Number(levelAmounts[i]) || 0;
+    const reward = S.referral_bonus_type === 'percent' && source === 'first_deposit' && baseAmount > 0
+      ? round2((Number(baseAmount) * rawVal) / 100)
+      : round2(rawVal);
+
+    if (reward > 0 && !ancestor.banned) {
+      await adjust(
+        c,
+        ancestor.id,
+        reward,
+        'referral_bonus',
+        `u${triggerUserId}_l${lvlNum}`,
+        `Level ${lvlNum} referral (${triggerUsername})`
+      );
+      await c.query(
+        'INSERT INTO referral_commissions(earner_id,from_user_id,level,amount,source) VALUES(?,?,?,?,?)',
+        [ancestor.id, triggerUserId, lvlNum, reward, String(source || 'signup').slice(0, 24)]
+      );
+      payouts.push({
+        earnerId: ancestor.id,
+        earnerUsername: ancestor.username,
+        level: lvlNum,
+        amount: reward
+      });
+    }
+
+    if (!isMulti) break;
+    currentParentId = ancestor.referred_by;
+  }
+
+  await c.query('UPDATE users SET referral_paid=1 WHERE id=?', [triggerUserId]);
+  return payouts;
 }
 
 // ---------- Schema & Safe Migrations ----------
@@ -151,6 +314,18 @@ async function initDb() {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX(email, id),
     INDEX(user_id, id)
+  )`);
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS referral_commissions(
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    earner_id INT NOT NULL,
+    from_user_id INT NOT NULL,
+    level TINYINT NOT NULL DEFAULT 1,
+    amount DECIMAL(12,2) NOT NULL,
+    source VARCHAR(24) NOT NULL DEFAULT 'first_deposit',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX(earner_id, id),
+    INDEX(from_user_id)
   )`);
 
   await pool.query(`CREATE TABLE IF NOT EXISTS gifts(
@@ -274,10 +449,41 @@ async function initDb() {
     INDEX(user_id, id),
     INDEX(user_id, read_at)
   )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS telegram_support_links(
+    chat_id VARCHAR(64) NOT NULL,
+    telegram_msg_id BIGINT NOT NULL,
+    thread_id BIGINT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(chat_id, telegram_msg_id),
+    INDEX(thread_id)
+  )`);
 
+  // Rich starter gifts starting from ৳2 and ৳3 (seeded once cleanly without overwriting admin customizations)
+  const S = await getSettings();
+  const starterGifts = [
+    ['Clap', '👏', 2],
+    ['Thumbs Up', '👍', 2],
+    ['Rose', '🌹', 3],
+    ['Fire', '🔥', 3],
+    ['Kiss', '😘', 5],
+    ['Laugh', '😂', 5],
+    ['Coffee', '☕', 10],
+    ['Bouquet', '💐', 15],
+    ['Heart', '❤️', 20],
+    ['Diamond', '💎', 30],
+    ['Cake', '🍰', 50],
+    ['Crown', '👑', 100]
+  ];
   const [[{ g }]] = await pool.query('SELECT COUNT(*) g FROM gifts');
-  if (!g) {
-    await pool.query("INSERT INTO gifts(name,icon,price) VALUES('Rose','🌹',10),('Heart','❤️',20),('Cake','🍰',50),('Crown','👑',100)");
+  if (!g || !S.gifts_v2_seeded) {
+    const [existingGifts] = await pool.query('SELECT name FROM gifts');
+    const existingNames = new Set(existingGifts.map(x => String(x.name || '').toLowerCase()));
+    for (const [name, icon, price] of starterGifts) {
+      if (!existingNames.has(name.toLowerCase())) {
+        await pool.query('INSERT INTO gifts(name,icon,price) VALUES(?,?,?)', [name, icon, price]);
+      }
+    }
+    await saveSettings({ gifts_v2_seeded: 1 });
   }
 
   // Enforce mandatory admin commission percentage: never leave free (0 fee) or 0% tiers active
@@ -296,4 +502,17 @@ async function initDb() {
   }
 }
 
-module.exports = { pool, bus, round2, getSettings, saveSettings, adjust, tx, initDb, newRefCode };
+module.exports = {
+  pool,
+  bus,
+  round2,
+  getSettings,
+  saveSettings,
+  clearSettingsCache,
+  adjust,
+  tx,
+  initDb,
+  newRefCode,
+  createNotification,
+  distributeReferralRewards
+};

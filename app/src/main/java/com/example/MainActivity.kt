@@ -34,6 +34,7 @@ import com.example.ui.screens.GameScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HelpScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InviteScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MatchmakingScreen
 import com.example.ui.screens.NotFoundScreen
@@ -253,6 +254,7 @@ fun LudoBanglaRoot(
                             }
                         },
                         onWalletClick = { navController.navigate(AppRoute.Wallet) },
+                        onInviteClick = { navController.navigate(AppRoute.Invite) },
                         onTransactionsClick = { navController.navigate(AppRoute.Transactions) },
                         onNotificationsClick = { navController.navigate(AppRoute.Notifications) },
                         onProfileClick = { navController.navigate(AppRoute.Profile) },
@@ -338,7 +340,14 @@ fun LudoBanglaRoot(
                             navController.navigate(AppRoute.Games) {
                                 popUpTo(AppRoute.Home) { inclusive = false }
                             }
-                        }
+                        },
+                        onPlayDiceSound = viewModel::playDiceSound,
+                        onPlayTokenStepSound = viewModel::playTokenStepSound,
+                        onPlayTokenOutSound = viewModel::playTokenOutSound,
+                        onPlayCaptureSound = viewModel::playCaptureSound,
+                        onPlayHomeSound = viewModel::playTokenHomeSound,
+                        onPlayTurnSound = viewModel::playYourTurnSound,
+                        onPlayWinSound = viewModel::playWinSound
                     )
                 }
 
@@ -399,6 +408,22 @@ fun LudoBanglaRoot(
                         onRefresh = { viewModel.loadNotifications(silent = false) },
                         onMarkRead = viewModel::markNotificationRead,
                         onMarkAllRead = viewModel::markAllNotificationsRead,
+                        onJoinMatch = { tierId, playerCount ->
+                            viewModel.startMatchmakingForTier(tierId, playerCount) { verifiedTierId, count ->
+                                navController.navigate(AppRoute.Matchmaking(verifiedTierId, count))
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable<AppRoute.Invite> {
+                    InviteScreen(
+                        uiState = uiState,
+                        onRefresh = {
+                            viewModel.loadReferral(silent = false)
+                            viewModel.loadWallet()
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -410,10 +435,12 @@ fun LudoBanglaRoot(
                         onRefresh = {
                             viewModel.refreshProfile()
                             viewModel.loadWallet()
+                            viewModel.loadReferral(silent = true)
                             viewModel.loadNotifications(silent = true)
                             viewModel.loadSupportThreads(silent = true)
                         },
                         onOpenSettings = { navController.navigate(AppRoute.Settings) },
+                        onOpenInvite = { navController.navigate(AppRoute.Invite) },
                         onOpenTransactions = { navController.navigate(AppRoute.Transactions) },
                         onOpenNotifications = { navController.navigate(AppRoute.Notifications) },
                         onOpenSupport = { navController.navigate(AppRoute.Support) },

@@ -3,10 +3,12 @@ package com.example.data.remote
 import com.example.core.AppConfig
 import com.example.data.model.AppMessages
 import com.example.data.model.ChatMessage
+import com.example.data.model.DiceRollInfo
 import com.example.data.model.GameState
 import com.example.data.model.GiftEvent
 import com.example.data.model.MatchmakingState
 import com.example.data.model.PlayerState
+import com.example.data.model.ServerNotificationDto
 import com.example.data.model.SocketAckResult
 import com.example.data.model.SocketConnectionStatus
 import io.socket.client.Ack
@@ -103,6 +105,14 @@ object LudoStateParser {
         val entryFeeValue = root.doubleNullable("entryFee") ?: root.doubleNullable("fee")
         val prizePoolValue = root.doubleNullable("prizePool") ?: root.doubleNullable("prize")
 
+        val lastRollObj = root["lastRoll"] as? JsonObject
+        val lastRoll = lastRollObj?.let { lr ->
+            val lrSeat = lr.intNullable("seat")
+            val lrVal = lr.intNullable("value")?.takeIf { it in 1..6 }
+            val lrSeq = lr.longNullable("seq") ?: 0L
+            if (lrSeat != null && lrVal != null) DiceRollInfo(seat = lrSeat, value = lrVal, seq = lrSeq) else null
+        }
+
         val playersArray = root["players"] as? JsonArray ?: JsonArray(emptyList())
         val players = mutableListOf<PlayerState>()
         for ((i, el) in playersArray.withIndex()) {
@@ -112,11 +122,12 @@ object LudoStateParser {
                 pObj.str("username", "Player ${seat + 1}")
             }
             val online = pObj.boolNullable("online") ?: true
+            val left = pObj.boolNullable("left") ?: false
             val tokensJson = pObj["tokens"] as? JsonArray ?: JsonArray(emptyList())
             val tokens = MutableList(4) { idx ->
                 (tokensJson.getOrNull(idx) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.intOrNull ?: -1
             }
-            players.add(PlayerState(seat = seat, name = name, tokens = tokens, online = online))
+            players.add(PlayerState(seat = seat, name = name, tokens = tokens, online = online, left = left))
         }
 
         return GameState(
@@ -131,6 +142,7 @@ object LudoStateParser {
             hostName = hostName,
             hostSeat = hostSeat,
             players = players.sortedBy { it.seat },
+            lastRoll = lastRoll,
             tierId = tierId,
             entryFee = entryFeeValue?.roundToLong(),
             prizePool = prizePoolValue?.roundToLong(),
@@ -278,6 +290,9 @@ class LudoSocketManager(
 
     private val _notificationSignals = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val notificationSignals: SharedFlow<Unit> = _notificationSignals.asSharedFlow()
+
+    private val _liveNotifications = MutableSharedFlow<ServerNotificationDto>(extraBufferCapacity = 8)
+    val liveNotifications: SharedFlow<ServerNotificationDto> = _liveNotifications.asSharedFlow()
 
     private val _supportSignals = MutableSharedFlow<String?>(extraBufferCapacity = 8)
     val supportSignals: SharedFlow<String?> = _supportSignals.asSharedFlow()
@@ -552,8 +567,18 @@ class LudoSocketManager(
             }
         }
 
-        s.on("notification") {
+        s.on("notification") { args ->
             _notificationSignals.tryEmit(Unit)
+            val rawStr = when (val first = args.firstOrNull()) {
+                is JSONObject -> first.toString()
+                is String -> first
+                else -> null
+            }
+            if (!rawStr.isNullOrBlank()) {
+                LudoJsonParsers.parseSingleNotificationRaw(rawStr)?.let {
+                    _liveNotifications.tryEmit(it)
+                }
+            }
         }
 
         s.on("support_message") { args ->

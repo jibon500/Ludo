@@ -19,7 +19,7 @@ data class StoredSession(
     val email: String? = null,
     val referralCode: String? = null,
     val currentRoomCode: String? = null,
-    val soundEnabled: Boolean = false,
+    val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val reducedMotion: Boolean = false
 )
@@ -44,7 +44,7 @@ class SessionStore(private val context: Context) {
             email = prefs[Keys.EMAIL],
             referralCode = prefs[Keys.REFERRAL_CODE],
             currentRoomCode = prefs[Keys.CURRENT_ROOM_CODE],
-            soundEnabled = prefs[Keys.SOUND_ENABLED] ?: false,
+            soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
             vibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false
         )

@@ -11,6 +11,10 @@ import com.example.data.model.ErrorResponse
 import com.example.data.model.ForgotPasswordRequest
 import com.example.data.model.GiftItem
 import com.example.data.model.MeResponse
+import com.example.data.model.ReferralCommissionDto
+import com.example.data.model.ReferralLevelInfo
+import com.example.data.model.ReferralOverview
+import com.example.data.model.ReferredMemberDto
 import com.example.data.model.RegisterRequest
 import com.example.data.model.ResetPasswordRequest
 import com.example.data.model.SendSupportMessageRequest
@@ -77,6 +81,9 @@ interface LudoRetrofitApi {
 
     @GET("api/wallet")
     suspend fun wallet(@Header("Authorization") authHeader: String): Response<ResponseBody>
+
+    @GET("api/referral")
+    suspend fun referral(@Header("Authorization") authHeader: String): Response<ResponseBody>
 
     @POST("api/deposit")
     suspend fun deposit(
@@ -282,6 +289,7 @@ object LudoJsonParsers {
                                     name = name,
                                     accountNumber = firstNonBlank(el, "number", "accountNumber"),
                                     instructions = firstNonBlank(el, "instructions", "note"),
+                                    imageUrl = resolveAssetUrl(firstNonBlank(el, "imageUrl", "image_url", "logo", "icon")),
                                     minDeposit = optNullableDouble(el, "minDeposit", "min_deposit"),
                                     maxDeposit = optNullableDouble(el, "maxDeposit", "max_deposit"),
                                     minWithdraw = optNullableDouble(el, "minWithdraw", "min_withdraw"),
@@ -320,6 +328,26 @@ object LudoJsonParsers {
             }
         }
 
+        val withdrawMethodItems = mutableListOf<WalletMethodInfo>()
+        val wmiArr = walletObj.optArray("withdrawMethodItems")
+            ?: walletObj.optArray("withdraw_method_items")
+            ?: obj.optArray("withdrawMethodItems")
+            ?: obj.optArray("withdraw_method_items")
+            ?: settingsObj?.optArray("withdraw_method_items")
+        if (wmiArr != null) {
+            for (el in wmiArr) {
+                val o = el as? JsonObject ?: continue
+                val name = firstNonBlank(o, "method", "name") ?: continue
+                withdrawMethodItems.add(
+                    WalletMethodInfo(
+                        name = name,
+                        instructions = firstNonBlank(o, "note", "instructions"),
+                        imageUrl = resolveAssetUrl(firstNonBlank(o, "imageUrl", "image_url", "logo", "icon"))
+                    )
+                )
+            }
+        }
+
         val instructions = firstNonBlank(walletObj, "instructions", "depositInstructions", "notice")
             ?: firstNonBlank(obj, "instructions", "depositInstructions", "notice")
             ?: settingsObj?.let { firstNonBlank(it, "notice", "instructions") }
@@ -346,6 +374,9 @@ object LudoJsonParsers {
             null
         }
 
+        val signupBonus = optNullableDouble(walletObj, "signupBonus", "signup_bonus")
+            ?: optNullableDouble(obj, "signupBonus", "signup_bonus")
+            ?: 0.0
         val referralCode = firstNonBlank(walletObj, "referralCode", "referral_code")
             ?: firstNonBlank(obj, "referralCode", "referral_code")
             ?: userObj?.let { firstNonBlank(it, "referralCode", "referral_code") }
@@ -359,11 +390,32 @@ object LudoJsonParsers {
         }
         val referralOn = firstNonBlank(walletObj, "referralOn", "referral_on")
             ?: firstNonBlank(obj, "referralOn", "referral_on")
+        val referralMode = firstNonBlank(walletObj, "referralMode", "referral_mode")
+            ?: firstNonBlank(obj, "referralMode", "referral_mode")
+            ?: "single"
+        val referralBonusType = firstNonBlank(walletObj, "referralBonusType", "referral_bonus_type")
+            ?: firstNonBlank(obj, "referralBonusType", "referral_bonus_type")
+            ?: "fixed"
+        val referralTotalEarned = optNullableDouble(walletObj, "referralTotalEarned", "referral_total_earned")
+            ?: optNullableDouble(obj, "referralTotalEarned", "referral_total_earned")
+            ?: 0.0
+        val referralLevels = buildList {
+            val arr = walletObj.optArray("referralLevels") ?: obj.optArray("referralLevels")
+            if (arr != null) {
+                for (el in arr) {
+                    val o = el as? JsonObject ?: continue
+                    val lvl = o.optInt("level", 0)
+                    val bonus = optNullableDouble(o, "bonus") ?: 0.0
+                    if (lvl > 0) add(ReferralLevelInfo(level = lvl, bonus = bonus))
+                }
+            }
+        }
 
         return WalletOverview(
             balance = balanceVal.roundToLong(),
             methods = methods,
             withdrawMethods = withdrawMethods,
+            withdrawMethodItems = withdrawMethodItems,
             minDeposit = optNullableDouble(walletObj, "minDeposit", "min_deposit")
                 ?: optNullableDouble(obj, "minDeposit", "min_deposit")
                 ?: settingsObj?.let { optNullableDouble(it, "minDeposit", "min_deposit") },
@@ -379,11 +431,93 @@ object LudoJsonParsers {
             instructions = instructions,
             withdrawRestriction = withdrawRestriction,
             canWithdraw = canWithdraw,
+            signupBonus = signupBonus,
             referralCode = referralCode,
             referralBonus = referralBonus,
             referralCount = referralCount,
             referralOn = referralOn,
+            referralMode = referralMode,
+            referralBonusType = referralBonusType,
+            referralLevels = referralLevels,
+            referralTotalEarned = referralTotalEarned,
             balanceValue = balanceVal
+        )
+    }
+
+    fun parseReferralOverview(raw: String): ReferralOverview {
+        val obj = parseObject(raw)
+        val countMap = mutableMapOf<Int, Int>()
+        obj.optArray("levelCounts")?.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val lvl = o.optInt("level", 0)
+            val cnt = o.optInt("count", 0)
+            if (lvl > 0) countMap[lvl] = cnt
+        }
+
+        val levels = buildList {
+            obj.optArray("levels")?.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val lvl = o.optInt("level", 0)
+                val bonus = optNullableDouble(o, "bonus") ?: 0.0
+                if (lvl > 0) {
+                    add(
+                        ReferralLevelInfo(
+                            level = lvl,
+                            bonus = bonus,
+                            count = countMap[lvl] ?: o.optInt("count", 0)
+                        )
+                    )
+                }
+            }
+        }
+
+        val recentReferrals = buildList {
+            obj.optArray("recentReferrals")?.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val id = extractId(o)
+                val username = firstNonBlank(o, "username") ?: "Player"
+                val firstDepositPaid = o.optBoolean("firstDepositPaid", false)
+                val createdAt = firstNonBlank(o, "createdAt", "created_at")
+                add(ReferredMemberDto(id = id, username = username, firstDepositPaid = firstDepositPaid, createdAt = createdAt))
+            }
+        }
+
+        val recentCommissions = buildList {
+            obj.optArray("recentCommissions")?.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val id = extractId(o)
+                val level = o.optInt("level", 1)
+                val amount = optNullableDouble(o, "amount") ?: 0.0
+                val source = firstNonBlank(o, "source") ?: "first_deposit"
+                val fromUsername = firstNonBlank(o, "fromUsername", "from_username") ?: "Player"
+                val createdAt = firstNonBlank(o, "createdAt", "created_at")
+                add(
+                    ReferralCommissionDto(
+                        id = id,
+                        level = level,
+                        amount = amount,
+                        source = source,
+                        fromUsername = fromUsername,
+                        createdAt = createdAt
+                    )
+                )
+            }
+        }
+
+        return ReferralOverview(
+            referralCode = firstNonBlank(obj, "referralCode", "referral_code"),
+            inviteMessage = firstNonBlank(obj, "inviteMessage", "invite_message"),
+            referralMode = firstNonBlank(obj, "referralMode", "referral_mode") ?: "single",
+            referralOn = firstNonBlank(obj, "referralOn", "referral_on") ?: "first_deposit",
+            referralBonusType = firstNonBlank(obj, "referralBonusType", "referral_bonus_type") ?: "fixed",
+            signupBonus = optNullableDouble(obj, "signupBonus", "signup_bonus") ?: 0.0,
+            referralBonus = optNullableDouble(obj, "referralBonus", "referral_bonus") ?: 0.0,
+            levels = levels,
+            directCount = obj.optInt("directCount", recentReferrals.size),
+            teamCount = obj.optInt("teamCount", recentReferrals.size),
+            totalEarned = optNullableDouble(obj, "totalEarned", "total_earned") ?: 0.0,
+            recentReferrals = recentReferrals,
+            recentCommissions = recentCommissions
         )
     }
 
@@ -548,30 +682,55 @@ object LudoJsonParsers {
         return buildList {
             for (el in arr) {
                 val o = el as? JsonObject ?: continue
-                val id = extractId(o)
-                val title = firstNonBlank(o, "title", "subject") ?: "Notification"
-                val body = firstNonBlank(o, "body", "message", "text", "description") ?: ""
-                val type = firstNonBlank(o, "type", "category") ?: "system"
-                val isRead = when {
-                    o.hasNonNull("isRead") -> o.optBoolean("isRead", false)
-                    o.hasNonNull("is_read") -> o.optInt("is_read", 0) == 1 || o.optBoolean("is_read", false)
-                    o.hasNonNull("read") -> o.optInt("read", 0) == 1 || o.optBoolean("read", false)
-                    o.hasNonNull("read_at") -> o.optString("read_at", "").isNotBlank()
-                    o.hasNonNull("readAt") -> o.optString("readAt", "").isNotBlank()
-                    else -> false
-                }
-                val createdAt = firstNonBlank(o, "createdAt", "created_at", "timestamp")
-                add(
-                    ServerNotificationDto(
-                        id = id,
-                        title = title,
-                        body = body,
-                        type = type,
-                        isRead = isRead,
-                        createdAt = createdAt
-                    )
-                )
+                add(parseSingleNotificationObject(o))
             }
+        }
+    }
+
+    fun parseSingleNotificationRaw(raw: String): ServerNotificationDto? {
+        val obj = runCatching { parseObject(raw) }.getOrNull() ?: return null
+        return parseSingleNotificationObject(obj)
+    }
+
+    private fun parseSingleNotificationObject(o: JsonObject): ServerNotificationDto {
+        val id = extractId(o)
+        val title = firstNonBlank(o, "title", "subject") ?: "Notification"
+        val body = firstNonBlank(o, "body", "message", "text", "description") ?: ""
+        val type = firstNonBlank(o, "type", "category") ?: "system"
+        val link = firstNonBlank(o, "link")
+        val tierId = link?.let { Regex("[?&]tierId=(\\d+)").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+        val playerCount = link?.let { Regex("[?&]players=(\\d+)").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+        val isRead = when {
+            o.hasNonNull("isRead") -> o.optBoolean("isRead", false)
+            o.hasNonNull("is_read") -> o.optInt("is_read", 0) == 1 || o.optBoolean("is_read", false)
+            o.hasNonNull("read") -> o.optInt("read", 0) == 1 || o.optBoolean("read", false)
+            o.hasNonNull("read_at") -> o.optString("read_at", "").isNotBlank()
+            o.hasNonNull("readAt") -> o.optString("readAt", "").isNotBlank()
+            else -> false
+        }
+        val createdAt = firstNonBlank(o, "createdAt", "created_at", "timestamp")
+        return ServerNotificationDto(
+            id = id,
+            title = title,
+            body = body,
+            type = type,
+            link = link,
+            tierId = tierId,
+            playerCount = playerCount,
+            isRead = isRead,
+            createdAt = createdAt
+        )
+    }
+
+    private fun resolveAssetUrl(rawUrl: String?): String? {
+        val clean = rawUrl?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        return when {
+            clean.startsWith("http://", ignoreCase = true) ||
+                clean.startsWith("https://", ignoreCase = true) ||
+                clean.startsWith("data:", ignoreCase = true) -> clean
+            clean.startsWith("/") -> AppConfig.SERVER_URL.trimEnd('/') + clean
+            else -> AppConfig.SERVER_URL.trimEnd('/') + "/" + clean
         }
     }
 
@@ -817,6 +976,11 @@ class LudoApiClient(
     suspend fun getWallet(token: String): ApiResult<WalletOverview> =
         safeRawCall(missingEndpointLabel = "GET /api/wallet", call = { api.wallet("Bearer $token") }) { raw ->
             LudoJsonParsers.parseWalletOverview(raw)
+        }
+
+    suspend fun getReferral(token: String): ApiResult<ReferralOverview> =
+        safeRawCall(missingEndpointLabel = "GET /api/referral", call = { api.referral("Bearer $token") }) { raw ->
+            LudoJsonParsers.parseReferralOverview(raw)
         }
 
     suspend fun submitDeposit(token: String, request: DepositRequest): ApiResult<WalletActionResponse> =

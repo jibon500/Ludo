@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.Notifications
@@ -38,10 +40,12 @@ import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Wallet
+import coil.compose.AsyncImage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,6 +84,8 @@ import com.example.R
 import com.example.data.model.AppMessages
 import com.example.data.model.ServerNotificationDto
 import com.example.data.model.SocketConnectionStatus
+import com.example.data.model.WalletMethodInfo
+import com.example.data.model.WalletOverview
 import com.example.data.model.WalletTransactionDto
 import com.example.ui.AppUiState
 import com.example.ui.components.BottomNavTab
@@ -160,7 +166,14 @@ fun WalletScreen(
         }
     }
 
-    val selectedMethodInfo = overview?.methods?.firstOrNull { it.name.equals(selectedMethod, ignoreCase = true) }
+    val selectedMethodInfo = remember(overview, selectedTab, selectedMethod) {
+        if (selectedTab == 1) {
+            overview?.withdrawMethodItems?.firstOrNull { it.name.equals(selectedMethod, ignoreCase = true) }
+                ?: overview?.methods?.firstOrNull { it.name.equals(selectedMethod, ignoreCase = true) }
+        } else {
+            overview?.methods?.firstOrNull { it.name.equals(selectedMethod, ignoreCase = true) }
+        }
+    }
 
     CosmicBackground {
         Scaffold(
@@ -299,53 +312,66 @@ fun WalletScreen(
                                         message = "No ${if (selectedTab == 0) "deposit" else "withdrawal"} payment methods are configured by the server right now."
                                     )
                                 } else {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        availableMethods.take(3).forEach { m ->
-                                            val (icon, tint) = methodVisuals(m)
-                                            PaymentMethodChip(
-                                                name = m,
-                                                icon = icon,
-                                                tint = tint,
-                                                selected = selectedMethod == m,
-                                                onClick = { selectedMethod = m },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
+                                    PaymentMethodSelectorRow(
+                                        methods = availableMethods,
+                                        selectedMethod = selectedMethod,
+                                        isWithdraw = selectedTab == 1,
+                                        overview = overview,
+                                        onSelect = { selectedMethod = it }
+                                    )
                                 }
 
-                                // Server-configured payment instructions & account number (for deposits)
+                                // Server-configured payment instructions & account number (for deposits & withdraws)
                                 val methodAccount = selectedMethodInfo?.accountNumber
                                 val methodInstructions = selectedMethodInfo?.instructions ?: overview?.instructions
                                 val restrictionNote = if (selectedTab == 1) overview?.withdrawRestriction else null
-                                if (selectedTab == 0 && (!methodAccount.isNullOrBlank() || !methodInstructions.isNullOrBlank())) {
+                                if ((selectedTab == 0 && (!methodAccount.isNullOrBlank() || !methodInstructions.isNullOrBlank())) ||
+                                    (selectedTab == 1 && !selectedMethodInfo?.instructions.isNullOrBlank())
+                                ) {
                                     Surface(
                                         color = NavyMidnight,
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.padding(12.dp)
                                         ) {
-                                            if (!methodAccount.isNullOrBlank()) {
-                                                Text(
-                                                    text = "$selectedMethod Send Money Number: $methodAccount",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = GoldPrimary,
-                                                    fontWeight = FontWeight.Bold
+                                            val instrUrl = selectedMethodInfo?.imageUrl
+                                            var instrImgError by remember(instrUrl) { mutableStateOf(false) }
+                                            if (!instrUrl.isNullOrBlank() && !instrImgError) {
+                                                AsyncImage(
+                                                    model = instrUrl,
+                                                    contentDescription = "$selectedMethod logo",
+                                                    contentScale = ContentScale.Crop,
+                                                    onError = { instrImgError = true },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.White)
                                                 )
                                             }
-                                            if (!methodInstructions.isNullOrBlank()) {
-                                                Text(
-                                                    text = methodInstructions,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = TextSecondary
-                                                )
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                if (selectedTab == 0 && !methodAccount.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "$selectedMethod Send Money Number: $methodAccount",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = GoldPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                if (!methodInstructions.isNullOrBlank()) {
+                                                    Text(
+                                                        text = methodInstructions,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextSecondary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -632,14 +658,72 @@ private fun WalletSegmentButton(
 }
 
 @Composable
+private fun PaymentMethodSelectorRow(
+    methods: List<String>,
+    selectedMethod: String,
+    isWithdraw: Boolean,
+    overview: WalletOverview?,
+    onSelect: (String) -> Unit
+) {
+    fun resolveMeta(name: String): WalletMethodInfo? = if (isWithdraw) {
+        overview?.withdrawMethodItems?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: overview?.methods?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    } else {
+        overview?.methods?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    }
+
+    if (methods.size <= 4) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            methods.forEach { m ->
+                val (icon, tint) = methodVisuals(m)
+                val methodMeta = resolveMeta(m)
+                PaymentMethodChip(
+                    name = m,
+                    imageUrl = methodMeta?.imageUrl,
+                    icon = icon,
+                    tint = tint,
+                    selected = selectedMethod == m,
+                    onClick = { onSelect(m) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    } else {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(methods) { m ->
+                val (icon, tint) = methodVisuals(m)
+                val methodMeta = resolveMeta(m)
+                PaymentMethodChip(
+                    name = m,
+                    imageUrl = methodMeta?.imageUrl,
+                    icon = icon,
+                    tint = tint,
+                    selected = selectedMethod == m,
+                    onClick = { onSelect(m) },
+                    modifier = Modifier.width(96.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PaymentMethodChip(
     name: String,
+    imageUrl: String? = null,
     icon: ImageVector,
     tint: Color,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var imgLoadFailed by remember(imageUrl) { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         color = Color.White,
@@ -652,8 +736,27 @@ private fun PaymentMethodChip(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
         ) {
-            Icon(icon, contentDescription = name, tint = tint, modifier = Modifier.size(22.dp))
-            Text(name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NavyMidnight)
+            if (!imageUrl.isNullOrBlank() && !imgLoadFailed) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = "$name logo",
+                    contentScale = ContentScale.Fit,
+                    onError = { imgLoadFailed = true },
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+            } else {
+                Icon(icon, contentDescription = name, tint = tint, modifier = Modifier.size(24.dp))
+            }
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = NavyMidnight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -742,7 +845,14 @@ private fun DepositOrWithdrawScreen(
         }
     }
 
-    val selectedMethodInfo = overview?.methods?.firstOrNull { it.name.equals(method, ignoreCase = true) }
+    val selectedMethodInfo = remember(overview, mode, method) {
+        if (mode == 1) {
+            overview?.withdrawMethodItems?.firstOrNull { it.name.equals(method, ignoreCase = true) }
+                ?: overview?.methods?.firstOrNull { it.name.equals(method, ignoreCase = true) }
+        } else {
+            overview?.methods?.firstOrNull { it.name.equals(method, ignoreCase = true) }
+        }
+    }
 
     CosmicBackground {
         Scaffold(
@@ -837,55 +947,65 @@ private fun DepositOrWithdrawScreen(
                                         message = "No ${if (mode == 0) "deposit" else "withdrawal"} payment methods are configured by the server right now."
                                     )
                                 } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        availableMethods.take(3).forEach { m ->
-                                            val active = method == m
-                                            Surface(
-                                                onClick = { method = m },
-                                                color = if (active) GoldContainer else NavyMidnight,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(1.dp, if (active) GoldPrimary else NavyBorder),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    text = m,
-                                                    color = if (active) GoldPrimary else TextPrimary,
-                                                    textAlign = TextAlign.Center,
-                                                    modifier = Modifier.padding(vertical = 10.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                    PaymentMethodSelectorRow(
+                                        methods = availableMethods,
+                                        selectedMethod = method,
+                                        isWithdraw = mode == 1,
+                                        overview = overview,
+                                        onSelect = { method = it }
+                                    )
                                 }
 
                                 val methodAccount = selectedMethodInfo?.accountNumber
                                 val methodInstructions = selectedMethodInfo?.instructions ?: overview?.instructions
                                 val restrictionNote = if (mode == 1) overview?.withdrawRestriction else null
-                                if (mode == 0 && (!methodAccount.isNullOrBlank() || !methodInstructions.isNullOrBlank())) {
+                                if ((mode == 0 && (!methodAccount.isNullOrBlank() || !methodInstructions.isNullOrBlank())) ||
+                                    (mode == 1 && !selectedMethodInfo?.instructions.isNullOrBlank())
+                                ) {
                                     Surface(
                                         color = NavyMidnight,
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.4f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.padding(12.dp)
                                         ) {
-                                            if (!methodAccount.isNullOrBlank()) {
-                                                Text(
-                                                    text = "Send Money to $method: $methodAccount",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = GoldPrimary,
-                                                    fontWeight = FontWeight.Bold
+                                            val instrUrl = selectedMethodInfo?.imageUrl
+                                            var instrImgError by remember(instrUrl) { mutableStateOf(false) }
+                                            if (!instrUrl.isNullOrBlank() && !instrImgError) {
+                                                AsyncImage(
+                                                    model = instrUrl,
+                                                    contentDescription = "$method logo",
+                                                    contentScale = ContentScale.Crop,
+                                                    onError = { instrImgError = true },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.White)
                                                 )
                                             }
-                                            if (!methodInstructions.isNullOrBlank()) {
-                                                Text(
-                                                    text = methodInstructions,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = TextSecondary
-                                                )
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                if (mode == 0 && !methodAccount.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Send Money to $method: $methodAccount",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = GoldPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                if (!methodInstructions.isNullOrBlank()) {
+                                                    Text(
+                                                        text = methodInstructions,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextSecondary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1172,6 +1292,7 @@ fun NotificationsScreen(
     onRefresh: () -> Unit,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
+    onJoinMatch: (tierId: Int, playerCount: Int) -> Unit,
     onBack: () -> Unit
 ) {
     LaunchedEffect(Unit) {
@@ -1252,7 +1373,11 @@ fun NotificationsScreen(
                             items(notifications, key = { it.id }) { item ->
                                 ServerNotificationCard(
                                     item = item,
-                                    onClick = { onMarkRead(item.id) }
+                                    onClick = { onMarkRead(item.id) },
+                                    onJoinMatch = { tierId, players ->
+                                        onMarkRead(item.id)
+                                        onJoinMatch(tierId, players)
+                                    }
                                 )
                             }
                         }
@@ -1266,7 +1391,8 @@ fun NotificationsScreen(
 @Composable
 private fun ServerNotificationCard(
     item: ServerNotificationDto,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onJoinMatch: (tierId: Int, playerCount: Int) -> Unit
 ) {
     NeonCard(
         glowColors = if (item.isRead) listOf(NavyBorder, NavyBorder)
@@ -1327,6 +1453,17 @@ private fun ServerNotificationCard(
                     Spacer(Modifier.height(4.dp))
                     Text(item.createdAt, style = MaterialTheme.typography.labelSmall, color = TextMuted)
                 }
+                if (item.type.equals("match_invite", ignoreCase = true) && item.tierId != null) {
+                    Spacer(Modifier.height(8.dp))
+                    GlossyPillButton(
+                        text = "Join ${item.playerCount ?: 2}P Match Now",
+                        icon = Icons.Filled.PlayArrow,
+                        style = GlossyStyle.GREEN,
+                        height = 38.dp,
+                        onClick = { onJoinMatch(item.tierId, item.playerCount ?: 2) },
+                        modifier = Modifier.testTag("notification_join_match_${item.id}")
+                    )
+                }
             }
             if (!item.isRead) {
                 Box(
@@ -1346,6 +1483,7 @@ fun ProfileScreen(
     socketStatus: SocketConnectionStatus,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenInvite: () -> Unit,
     onOpenTransactions: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -1553,20 +1691,30 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             GlossyPillButton(
+                                text = "Invite & Earn",
+                                icon = Icons.Filled.GroupAdd,
+                                style = GlossyStyle.GOLD,
+                                onClick = onOpenInvite,
+                                modifier = Modifier.weight(1f).testTag("profile_invite_button")
+                            )
+                            GlossyPillButton(
                                 text = "Transactions",
                                 icon = Icons.Filled.History,
                                 style = GlossyStyle.BLUE,
                                 onClick = onOpenTransactions,
                                 modifier = Modifier.weight(1f)
                             )
-                            GlossyPillButton(
-                                text = "Refresh",
-                                icon = Icons.Filled.BarChart,
-                                style = GlossyStyle.BLUE,
-                                onClick = onRefresh,
-                                modifier = Modifier.weight(1f)
-                            )
                         }
+                    }
+
+                    item {
+                        GlossyPillButton(
+                            text = "Refresh Account",
+                            icon = Icons.Filled.BarChart,
+                            style = GlossyStyle.BLUE,
+                            onClick = onRefresh,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     item {

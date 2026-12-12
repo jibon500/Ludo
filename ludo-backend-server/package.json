@@ -4,7 +4,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check api.js && node --check admin.js && node --check db.js && node --check mailer.js && node --check secret.js"
+    "check": "node --check server.js && node --check api.js && node --check admin.js && node --check db.js && node --check mailer.js && node --check secret.js && node --check telegram.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

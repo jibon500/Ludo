@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,7 +95,6 @@ import com.example.ui.components.ConnectionChip
 import com.example.ui.components.CosmicBackground
 import com.example.ui.components.GlossyPillButton
 import com.example.ui.components.GlossyStyle
-import com.example.ui.components.LudoDiceWidget
 import com.example.ui.components.LudoTopBar
 import com.example.ui.components.NeonCard
 import com.example.ui.components.SeatDiceButton
@@ -133,7 +134,14 @@ fun GameScreen(
     onSendGift: (GiftItem, () -> Unit) -> Unit,
     onClearGiftError: () -> Unit,
     onLeaveRoom: () -> Unit,
-    onPlayAgain: () -> Unit
+    onPlayAgain: () -> Unit,
+    onPlayDiceSound: () -> Unit = {},
+    onPlayTokenStepSound: () -> Unit = {},
+    onPlayTokenOutSound: () -> Unit = {},
+    onPlayCaptureSound: () -> Unit = {},
+    onPlayHomeSound: () -> Unit = {},
+    onPlayTurnSound: () -> Unit = {},
+    onPlayWinSound: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -177,6 +185,61 @@ fun GameScreen(
     val myUsername = uiState.currentUser?.username.orEmpty()
     val myPlayer = gameState?.players?.firstOrNull { it.name.equals(myUsername, ignoreCase = true) }
     val mySeat = myPlayer?.seat
+
+    val lastDiceBySeat = remember(gameState?.code) { mutableStateMapOf<Int, Int>() }
+    var rollingSeat by remember(gameState?.code) { mutableIntStateOf(-1) }
+    var lastHandledRollKey by remember(gameState?.code) { mutableStateOf("") }
+    var lastLocalRollAt by remember { mutableLongStateOf(0L) }
+    var prevMyTurnRoll by remember(gameState?.code) { mutableStateOf(false) }
+    var prevFinished by remember(gameState?.code) { mutableStateOf(false) }
+
+    LaunchedEffect(gameState?.lastRoll, gameState?.dice, gameState?.turn, gameState?.isFinished) {
+        val gs = gameState ?: return@LaunchedEffect
+        val rollSeat = gs.lastRoll?.seat ?: gs.turn
+        val rollVal = gs.lastRoll?.value ?: gs.dice
+        if (gs.lastRoll == null && gs.dice == null) {
+            lastHandledRollKey = ""
+        } else if (rollVal != null && rollVal in 1..6) {
+            lastDiceBySeat[rollSeat] = rollVal
+            val key = if (gs.lastRoll != null) {
+                "seq:${gs.lastRoll.seq}:$rollSeat:$rollVal"
+            } else {
+                "turn:$rollSeat:$rollVal"
+            }
+            if (key != lastHandledRollKey) {
+                lastHandledRollKey = key
+                val recentlyTriggeredLocally = rollSeat == mySeat &&
+                    (System.currentTimeMillis() - lastLocalRollAt) < 550L
+                if (!recentlyTriggeredLocally) {
+                    onPlayDiceSound()
+                }
+                rollingSeat = rollSeat
+                delay(320L)
+                if (rollingSeat == rollSeat) {
+                    rollingSeat = -1
+                }
+            }
+        }
+    }
+
+    val isMyRollTurnNow = mySeat != null &&
+        gameState?.turn == mySeat &&
+        gameState.canCurrentPlayerRoll() &&
+        !gameState.isFinished
+    LaunchedEffect(isMyRollTurnNow) {
+        if (isMyRollTurnNow && !prevMyTurnRoll) {
+            onPlayTurnSound()
+        }
+        prevMyTurnRoll = isMyRollTurnNow
+    }
+
+    val isFinishedNow = gameState?.isFinished == true
+    LaunchedEffect(isFinishedNow) {
+        if (isFinishedNow && !prevFinished) {
+            onPlayWinSound()
+        }
+        prevFinished = isFinishedNow
+    }
 
     CosmicBackground {
         Scaffold(
@@ -266,12 +329,18 @@ fun GameScreen(
                     val activePlayers = remember(gameState.players) {
                         gameState.players.sortedBy { it.seat }
                     }
-                    val activePlayer = activePlayers.firstOrNull { it.seat == gameState.turn }
-                    val isMyTurn = mySeat != null && gameState.turn == mySeat
+                    val playerBySeat = remember(activePlayers) {
+                        activePlayers.associateBy { it.seat }
+                    }
+                    val isMyTurn = mySeat != null && myPlayer?.left != true && gameState.turn == mySeat
                     val canRoll = isMyTurn && gameState.canCurrentPlayerRoll()
                     val canMove = isMyTurn && gameState.canCurrentPlayerMove()
                     val remainingSeconds = gameState.deadlineMillis?.let {
                         ((it - nowMillis) / 1000L).coerceAtLeast(0L)
+                    }
+                    val handleRollTap = {
+                        lastLocalRollAt = System.currentTimeMillis()
+                        onRollDice()
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -288,6 +357,10 @@ fun GameScreen(
                                         mySeat = mySeat,
                                         reducedMotion = uiState.reducedMotion,
                                         onTokenTap = onMoveToken,
+                                        onStepSound = onPlayTokenStepSound,
+                                        onTokenOutSound = onPlayTokenOutSound,
+                                        onCaptureSound = onPlayCaptureSound,
+                                        onHomeSound = onPlayHomeSound,
                                         modifier = Modifier.widthIn(max = 560.dp)
                                     )
                                 }
@@ -308,48 +381,42 @@ fun GameScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        TurnStatusPill(
-                                            gameState = gameState,
-                                            activePlayer = activePlayer,
-                                            isMyTurn = isMyTurn,
-                                            canRoll = canRoll,
-                                            canMove = canMove,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Spacer(Modifier.size(8.dp))
+                                        if (isMyTurn && !gameState.isFinished) {
+                                            MyTurnActionPill(
+                                                canRoll = canRoll,
+                                                canMove = canMove,
+                                                myPlayer = myPlayer,
+                                                dice = gameState.dice,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.size(8.dp))
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                         TimerCircleBadge(remainingSeconds)
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         activePlayers.forEach { p ->
                                             GamePlayerCard(
                                                 player = p,
-                                                isTurn = gameState.turn == p.seat && !gameState.isFinished,
+                                                isTurn = gameState.turn == p.seat && !gameState.isFinished && !p.left,
                                                 isMe = mySeat == p.seat,
                                                 diceValue = gameState.dice,
+                                                lastDiceValue = lastDiceBySeat[p.seat],
                                                 canRoll = canRoll,
-                                                isRolling = uiState.isDiceRolling,
+                                                isRolling = (uiState.isDiceRolling && mySeat == p.seat) || rollingSeat == p.seat,
                                                 reducedMotion = uiState.reducedMotion,
-                                                onRollDice = onRollDice,
+                                                onRollDice = handleRollTap,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
                                     }
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                                        LudoDiceWidget(
-                                            diceValue = gameState.dice,
-                                            canRoll = canRoll,
-                                            isRolling = uiState.isDiceRolling,
-                                            seatColor = seatColor(gameState.turn),
-                                            reducedMotion = uiState.reducedMotion,
-                                            onRollClick = onRollDice
-                                        )
-                                    }
                                 }
                             }
                         } else {
-                            val topPlayers = activePlayers.take(2)
-                            val bottomPlayers = activePlayers.drop(2)
-
+                            // Align player cards directly with their actual Ludo board corners:
+                            // Top-Left = Seat 0 (Red), Top-Right = Seat 1 (Green)
+                            // Bottom-Left = Seat 3 (Blue), Bottom-Right = Seat 2 (Yellow)
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -367,38 +434,48 @@ fun GameScreen(
                                     micPermissionDenied = uiState.micPermissionDenied
                                 )
 
-                                // Adaptive Top Seat Row (renders only active players)
+                                // Top Corner Seats: Red (0) on Top-Left, Green (1) on Top-Right
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    topPlayers.getOrNull(0)?.let { p ->
+                                    val topLeft = playerBySeat[0]
+                                    if (topLeft != null) {
                                         GamePlayerCard(
-                                            player = p,
-                                            isTurn = gameState.turn == p.seat && !gameState.isFinished,
-                                            isMe = mySeat == p.seat,
+                                            player = topLeft,
+                                            isTurn = gameState.turn == topLeft.seat && !gameState.isFinished && !topLeft.left,
+                                            isMe = mySeat == topLeft.seat,
                                             diceValue = gameState.dice,
+                                            lastDiceValue = lastDiceBySeat[topLeft.seat],
                                             canRoll = canRoll,
-                                            isRolling = uiState.isDiceRolling,
+                                            isRolling = (uiState.isDiceRolling && mySeat == topLeft.seat) || rollingSeat == topLeft.seat,
                                             reducedMotion = uiState.reducedMotion,
-                                            onRollDice = onRollDice,
+                                            onRollDice = handleRollTap,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
                                     }
+
                                     TimerCircleBadge(remainingSeconds = remainingSeconds)
-                                    topPlayers.getOrNull(1)?.let { p ->
+
+                                    val topRight = playerBySeat[1]
+                                    if (topRight != null) {
                                         GamePlayerCard(
-                                            player = p,
-                                            isTurn = gameState.turn == p.seat && !gameState.isFinished,
-                                            isMe = mySeat == p.seat,
+                                            player = topRight,
+                                            isTurn = gameState.turn == topRight.seat && !gameState.isFinished && !topRight.left,
+                                            isMe = mySeat == topRight.seat,
                                             diceValue = gameState.dice,
+                                            lastDiceValue = lastDiceBySeat[topRight.seat],
                                             canRoll = canRoll,
-                                            isRolling = uiState.isDiceRolling,
+                                            isRolling = (uiState.isDiceRolling && mySeat == topRight.seat) || rollingSeat == topRight.seat,
                                             reducedMotion = uiState.reducedMotion,
-                                            onRollDice = onRollDice,
+                                            onRollDice = handleRollTap,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
                                     }
                                 }
 
@@ -407,97 +484,73 @@ fun GameScreen(
                                     mySeat = mySeat,
                                     reducedMotion = uiState.reducedMotion,
                                     onTokenTap = onMoveToken,
+                                    onStepSound = onPlayTokenStepSound,
+                                    onTokenOutSound = onPlayTokenOutSound,
+                                    onCaptureSound = onPlayCaptureSound,
+                                    onHomeSound = onPlayHomeSound,
                                     modifier = Modifier.widthIn(max = 520.dp)
                                 )
 
-                                // Adaptive Bottom Row (2p: center die; 3p: die + player 3; 4p: seat 3 + die + seat 2)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    when (bottomPlayers.size) {
-                                        0 -> {
-                                            LudoDiceWidget(
+                                // Bottom Corner Seats: Blue (3) on Bottom-Left, Yellow (2) on Bottom-Right
+                                if (playerBySeat[3] != null || playerBySeat[2] != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        val bottomLeft = playerBySeat[3]
+                                        if (bottomLeft != null) {
+                                            GamePlayerCard(
+                                                player = bottomLeft,
+                                                isTurn = gameState.turn == bottomLeft.seat && !gameState.isFinished && !bottomLeft.left,
+                                                isMe = mySeat == bottomLeft.seat,
                                                 diceValue = gameState.dice,
+                                                lastDiceValue = lastDiceBySeat[bottomLeft.seat],
                                                 canRoll = canRoll,
-                                                isRolling = uiState.isDiceRolling,
-                                                seatColor = seatColor(gameState.turn),
+                                                isRolling = (uiState.isDiceRolling && mySeat == bottomLeft.seat) || rollingSeat == bottomLeft.seat,
                                                 reducedMotion = uiState.reducedMotion,
-                                                onRollClick = onRollDice
+                                                onRollDice = handleRollTap,
+                                                modifier = Modifier.weight(1f)
                                             )
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
                                         }
-                                        1 -> {
-                                            val p = bottomPlayers.first()
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                LudoDiceWidget(
-                                                    diceValue = gameState.dice,
-                                                    canRoll = canRoll,
-                                                    isRolling = uiState.isDiceRolling,
-                                                    seatColor = seatColor(gameState.turn),
-                                                    reducedMotion = uiState.reducedMotion,
-                                                    onRollClick = onRollDice
-                                                )
-                                                GamePlayerCard(
-                                                    player = p,
-                                                    isTurn = gameState.turn == p.seat && !gameState.isFinished,
-                                                    isMe = mySeat == p.seat,
-                                                    diceValue = gameState.dice,
-                                                    canRoll = canRoll,
-                                                    isRolling = uiState.isDiceRolling,
-                                                    reducedMotion = uiState.reducedMotion,
-                                                    onRollDice = onRollDice,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
-                                        else -> {
-                                            val ordered = bottomPlayers.sortedByDescending { it.seat }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                GamePlayerCard(
-                                                    player = ordered[0],
-                                                    isTurn = gameState.turn == ordered[0].seat && !gameState.isFinished,
-                                                    isMe = mySeat == ordered[0].seat,
-                                                    diceValue = gameState.dice,
-                                                    canRoll = canRoll,
-                                                    isRolling = uiState.isDiceRolling,
-                                                    reducedMotion = uiState.reducedMotion,
-                                                    onRollDice = onRollDice,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                LudoDiceWidget(
-                                                    diceValue = gameState.dice,
-                                                    canRoll = canRoll,
-                                                    isRolling = uiState.isDiceRolling,
-                                                    seatColor = seatColor(gameState.turn),
-                                                    reducedMotion = uiState.reducedMotion,
-                                                    onRollClick = onRollDice
-                                                )
-                                                GamePlayerCard(
-                                                    player = ordered[1],
-                                                    isTurn = gameState.turn == ordered[1].seat && !gameState.isFinished,
-                                                    isMe = mySeat == ordered[1].seat,
-                                                    diceValue = gameState.dice,
-                                                    canRoll = canRoll,
-                                                    isRolling = uiState.isDiceRolling,
-                                                    reducedMotion = uiState.reducedMotion,
-                                                    onRollDice = onRollDice,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
+
+                                        Spacer(Modifier.width(46.dp))
+
+                                        val bottomRight = playerBySeat[2]
+                                        if (bottomRight != null) {
+                                            GamePlayerCard(
+                                                player = bottomRight,
+                                                isTurn = gameState.turn == bottomRight.seat && !gameState.isFinished && !bottomRight.left,
+                                                isMe = mySeat == bottomRight.seat,
+                                                diceValue = gameState.dice,
+                                                lastDiceValue = lastDiceBySeat[bottomRight.seat],
+                                                canRoll = canRoll,
+                                                isRolling = (uiState.isDiceRolling && mySeat == bottomRight.seat) || rollingSeat == bottomRight.seat,
+                                                reducedMotion = uiState.reducedMotion,
+                                                onRollDice = handleRollTap,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
 
-                                TurnStatusPill(gameState, activePlayer, isMyTurn, canRoll, canMove)
+                                // Only visible on the active player's own turn (never shows "Please wait")
+                                AnimatedVisibility(
+                                    visible = isMyTurn && !gameState.isFinished,
+                                    enter = fadeIn(),
+                                    exit = fadeOut()
+                                ) {
+                                    MyTurnActionPill(
+                                        canRoll = canRoll,
+                                        canMove = canMove,
+                                        myPlayer = myPlayer,
+                                        dice = gameState.dice
+                                    )
+                                }
                             }
                         }
                     }
@@ -562,7 +615,7 @@ fun GameScreen(
             text = {
                 Text(
                     text = if (isLiveMatch) {
-                        "Leaving returns you to Home while this live match continues with auto-play until finished. Entry fees are not refunded mid-match."
+                        "If you leave this live match, you forfeit immediately and your entry fee will not be refunded. The remaining player(s) will continue or win the prize."
                     } else {
                         "Are you sure you want to exit this match and return to Home?"
                     },
@@ -716,6 +769,7 @@ private fun GamePlayerCard(
     isTurn: Boolean,
     isMe: Boolean,
     diceValue: Int?,
+    lastDiceValue: Int?,
     canRoll: Boolean,
     isRolling: Boolean,
     reducedMotion: Boolean,
@@ -724,9 +778,10 @@ private fun GamePlayerCard(
 ) {
     val sColor = seatColor(player.seat)
     val finished = player.tokens.count { it >= 56 }
+    val dimmedBorder = if (player.left) NavyBorder.copy(alpha = 0.5f) else sColor.copy(alpha = 0.55f)
 
     NeonCard(
-        glowColors = if (isTurn) listOf(GoldPrimary, sColor) else listOf(sColor.copy(alpha = 0.55f), NavyBorder),
+        glowColors = if (isTurn) listOf(GoldPrimary, sColor) else listOf(dimmedBorder, NavyBorder),
         containerBrush = if (isTurn) Brush.verticalGradient(listOf(sColor.copy(alpha = 0.28f), NavySurface))
         else Brush.verticalGradient(listOf(NavySurfaceElevated, NavySurface)),
         cornerRadius = 14.dp,
@@ -735,7 +790,7 @@ private fun GamePlayerCard(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 6.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
                 Image(
@@ -743,9 +798,9 @@ private fun GamePlayerCard(
                     contentDescription = player.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
-                        .border(2.dp, sColor, CircleShape)
+                        .border(2.dp, if (player.left) TextMuted else sColor, CircleShape)
                 )
                 if (isTurn) {
                     Icon(
@@ -761,7 +816,7 @@ private fun GamePlayerCard(
                     text = if (isMe) "${player.name} (You)" else player.name,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
+                    color = if (player.left) TextMuted else TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -773,13 +828,26 @@ private fun GamePlayerCard(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(if (player.online) EmeraldAccent else TextMuted)
+                            .background(
+                                when {
+                                    player.left -> MaterialTheme.colorScheme.error
+                                    player.online -> EmeraldAccent
+                                    else -> TextMuted
+                                }
+                            )
                     )
                     Text(
-                        text = "${AppMessages.seatColorName(player.seat)} • $finished/4",
+                        text = when {
+                            player.left -> "Left"
+                            else -> "${AppMessages.seatColorName(player.seat)} • $finished/4"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 10.sp,
-                        color = if (isTurn) GoldPrimary else TextSecondary,
+                        color = when {
+                            player.left -> MaterialTheme.colorScheme.error
+                            isTurn -> GoldPrimary
+                            else -> TextSecondary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -788,13 +856,14 @@ private fun GamePlayerCard(
             SeatDiceButton(
                 seat = player.seat,
                 diceValue = diceValue,
+                lastDiceValue = lastDiceValue,
                 isSeatTurn = isTurn,
                 isMySeat = isMe,
                 canRoll = canRoll,
                 isRolling = isRolling,
                 seatColor = sColor,
                 reducedMotion = reducedMotion,
-                size = 34.dp,
+                size = 40.dp,
                 onRollClick = onRollDice
             )
         }
@@ -802,34 +871,21 @@ private fun GamePlayerCard(
 }
 
 @Composable
-private fun TurnStatusPill(
-    gameState: GameState,
-    activePlayer: PlayerState?,
-    isMyTurn: Boolean,
+private fun MyTurnActionPill(
     canRoll: Boolean,
     canMove: Boolean,
+    myPlayer: PlayerState?,
+    dice: Int?,
     modifier: Modifier = Modifier
 ) {
-    val hasLegalMove = remember(activePlayer?.tokens, gameState.dice) {
-        activePlayer?.tokens?.any { LudoEngine.canTokenMove(it, gameState.dice) } == true
+    val hasLegalMove = remember(myPlayer?.tokens, dice) {
+        myPlayer?.tokens?.any { LudoEngine.canTokenMove(it, dice) } == true
     }
     val statusText = when {
-        gameState.isFinished -> "Match completed!"
-        isMyTurn && canRoll -> "Your turn — Tap your dice to roll!"
-        isMyTurn && canMove && hasLegalMove -> "Your turn — Tap a highlighted token!"
-        isMyTurn && canMove && !hasLegalMove -> "No valid moves — passing turn…"
-        activePlayer != null -> "${activePlayer.name}'s turn… Please wait."
-        else -> "Syncing match turn…"
-    }
-    val badgeColor = when {
-        gameState.isFinished -> EmeraldAccent
-        isMyTurn -> GoldPrimary
-        else -> CyanAccent
-    }
-    val badgeLabel = when {
-        gameState.isFinished -> "DONE"
-        isMyTurn -> "YOUR TURN"
-        else -> "WAIT"
+        canRoll -> "Your turn — Tap your dice to roll!"
+        canMove && hasLegalMove -> "Rolled $dice — Tap a highlighted token!"
+        canMove && !hasLegalMove -> "Rolled $dice — No valid moves…"
+        else -> "Your turn!"
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -837,27 +893,29 @@ private fun TurnStatusPill(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(NavySurface.copy(alpha = 0.85f))
-            .border(1.dp, if (isMyTurn) GoldPrimary.copy(alpha = 0.7f) else NavyBorder, RoundedCornerShape(12.dp))
+            .background(NavySurface.copy(alpha = 0.90f))
+            .border(1.5.dp, GoldPrimary.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("my_turn_pill")
     ) {
         Text(
             text = statusText,
             style = MaterialTheme.typography.labelLarge,
-            color = if (isMyTurn) GoldPrimary else TextPrimary,
+            color = GoldPrimary,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         )
         Surface(
-            color = badgeColor.copy(alpha = 0.16f),
+            color = GoldPrimary.copy(alpha = 0.18f),
             shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.6f))
+            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f))
         ) {
             Text(
-                text = badgeLabel,
+                text = "YOUR TURN",
                 style = MaterialTheme.typography.labelSmall,
-                color = badgeColor,
+                color = GoldPrimary,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
             )

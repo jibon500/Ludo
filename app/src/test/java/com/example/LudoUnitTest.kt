@@ -18,6 +18,7 @@ import com.example.data.remote.LudoStateParser
 import com.example.domain.LudoEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -378,5 +379,139 @@ class LudoUnitTest {
         assertFalse(AppMessages.isValidTrxId("AB-12"))
         assertEquals("৳58.8", AppMessages.formatTaka(58.8))
         assertEquals("৳100", AppMessages.formatTaka(100.0))
+    }
+
+    @Test
+    fun referralPaymentImagesAndMatchInviteNotificationParsersWork() {
+        val wallet = LudoJsonParsers.parseWalletOverview(
+            """
+            {
+              "balance": 240,
+              "signupBonus": 20,
+              "referralCode": "JIBON1",
+              "referralMode": "multi",
+              "referralBonusType": "percent",
+              "referralTotalEarned": 75.5,
+              "referralLevels": [
+                {"level": 1, "bonus": 5},
+                {"level": 2, "bonus": 2},
+                {"level": 3, "bonus": 1}
+              ],
+              "payAccounts": [
+                {"method": "bKash", "number": "01711111111", "note": "Send Money", "imageUrl": "/uploads/payments/bkash.png"}
+              ],
+              "withdrawMethods": ["bKash", "Nagad"],
+              "withdrawMethodItems": [
+                {"method": "Nagad", "note": "Personal", "imageUrl": "https://cdn.example.com/nagad.png"}
+              ]
+            }
+            """.trimIndent()
+        )
+        assertEquals(20.0, wallet.signupBonus, 0.001)
+        assertEquals("multi", wallet.referralMode)
+        assertEquals("percent", wallet.referralBonusType)
+        assertEquals(75.5, wallet.referralTotalEarned, 0.001)
+        assertEquals(3, wallet.referralLevels.size)
+        assertEquals("https://ludo.8com.shop/uploads/payments/bkash.png", wallet.methods.first().imageUrl)
+        assertEquals("https://cdn.example.com/nagad.png", wallet.withdrawMethodItems.first().imageUrl)
+
+        val referral = LudoJsonParsers.parseReferralOverview(
+            """
+            {
+              "referralCode": "JIBON1",
+              "inviteMessage": "Join now!",
+              "referralMode": "multi",
+              "referralOn": "first_deposit",
+              "referralBonusType": "fixed",
+              "signupBonus": 20,
+              "referralBonus": 15,
+              "levels": [{"level": 1, "bonus": 15}, {"level": 2, "bonus": 5}],
+              "levelCounts": [{"level": 1, "count": 4}, {"level": 2, "count": 9}],
+              "directCount": 4,
+              "teamCount": 13,
+              "totalEarned": 105,
+              "recentReferrals": [{"id": 7, "username": "karim", "firstDepositPaid": true}],
+              "recentCommissions": [{"id": 22, "level": 2, "amount": 5, "source": "first_deposit", "fromUsername": "rahim"}]
+            }
+            """.trimIndent()
+        )
+        assertEquals("JIBON1", referral.referralCode)
+        assertEquals("multi", referral.referralMode)
+        assertEquals(13, referral.teamCount)
+        assertEquals(105.0, referral.totalEarned, 0.001)
+        assertEquals(2, referral.levels.size)
+        assertEquals(9, referral.levels[1].count)
+        assertEquals("karim", referral.recentReferrals[0].username)
+        assertTrue(referral.recentReferrals[0].firstDepositPaid)
+        assertEquals(2, referral.recentCommissions[0].level)
+        assertEquals("rahim", referral.recentCommissions[0].fromUsername)
+
+        val notifs = LudoJsonParsers.parseNotificationsList(
+            """
+            {
+              "notifications": [
+                {
+                  "id": 99,
+                  "title": "Match Starting!",
+                  "body": "Rafi is waiting in 30 Taka (4P)",
+                  "type": "match_invite",
+                  "link": "/match?tierId=3&players=4"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        assertEquals(1, notifs.size)
+        assertEquals("match_invite", notifs[0].type)
+        assertEquals(3, notifs[0].tierId)
+        assertEquals(4, notifs[0].playerCount)
+    }
+
+    @Test
+    fun twoPlayerOppositeSeatsLastRollAndLeftParsingWork() {
+        val state = LudoStateParser.parseGameState(
+            """
+            {
+              "code": "OP202",
+              "status": "playing",
+              "turn": 2,
+              "dice": 6,
+              "lastRoll": {"seat": 2, "value": 6, "seq": 5},
+              "players": [
+                {"seat": 0, "name": "RedPlayer", "tokens": [10, -1, -1, -1], "online": true, "left": false},
+                {"seat": 2, "name": "YellowPlayer", "tokens": [22, 0, -1, -1], "online": true, "left": false}
+              ]
+            }
+            """.trimIndent()
+        )
+        assertNotNull(state)
+        assertEquals(listOf(0, 2), state!!.players.map { it.seat })
+        assertEquals(2, state.turn)
+        assertEquals(6, state.dice)
+        assertNotNull(state.lastRoll)
+        assertEquals(2, state.lastRoll!!.seat)
+        assertEquals(6, state.lastRoll!!.value)
+        assertEquals(5L, state.lastRoll!!.seq)
+        assertFalse(state.players[0].left)
+
+        val afterLeave = LudoStateParser.parseGameState(
+            """
+            {
+              "code": "OP303",
+              "status": "playing",
+              "turn": 1,
+              "dice": null,
+              "players": [
+                {"seat": 0, "name": "Leaver", "tokens": [-1, -1, -1, -1], "online": false, "left": true},
+                {"seat": 1, "name": "P2", "tokens": [5, -1, -1, -1], "online": true, "left": false},
+                {"seat": 2, "name": "P3", "tokens": [12, -1, -1, -1], "online": true, "left": false}
+              ]
+            }
+            """.trimIndent()
+        )
+        assertNotNull(afterLeave)
+        assertTrue(afterLeave!!.players[0].left)
+        assertFalse(afterLeave.players[1].left)
+        assertTrue(com.example.ui.AppUiState().soundEnabled)
     }
 }

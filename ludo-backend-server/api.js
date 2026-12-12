@@ -2,8 +2,9 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const SECRET = require('./secret');
-const { pool, bus, round2, getSettings, adjust, tx, newRefCode } = require('./db');
+const { pool, bus, round2, getSettings, adjust, tx, newRefCode, createNotification, distributeReferralRewards } = require('./db');
 const { isMailerConfigured, sendPasswordResetCode } = require('./mailer');
+const { forwardUserSupportToTelegram } = require('./telegram');
 
 const num = v => {
   const n = Number(v);
@@ -104,7 +105,7 @@ module.exports = function (app, { io } = {}) {
 
       const S = await getSettings();
       const hash = await bcrypt.hash(password, 10);
-      let paidRef = false;
+      let refPayouts = [];
       const out = await tx(async c => {
         const code = await newRefCode(c);
         const [r] = await c.query(
@@ -115,14 +116,38 @@ module.exports = function (app, { io } = {}) {
         if (S.signup_bonus > 0) {
           bal = await adjust(c, r.insertId, S.signup_bonus, 'signup_bonus', '', 'Signup bonus');
         }
-        if (refId && S.referral_on === 'signup' && S.referral_bonus > 0) {
-          await adjust(c, refId, S.referral_bonus, 'referral_bonus', 'u' + r.insertId, 'Referral: ' + username);
-          await c.query('UPDATE users SET referral_paid=1 WHERE id=?', [r.insertId]);
-          paidRef = true;
+        if (refId && S.referral_on === 'signup') {
+          refPayouts = await distributeReferralRewards(c, {
+            triggerUserId: r.insertId,
+            triggerUsername: username,
+            source: 'signup',
+            baseAmount: 0,
+            settings: S
+          });
         }
         return { id: r.insertId, username, email, coins: bal, referral_code: code };
       });
-      if (paidRef) bus.emit('wallet', refId);
+      if (S.signup_bonus > 0) {
+        await createNotification(
+          out.id,
+          'Signup Bonus Credited!',
+          `Welcome to Ludo Arena! You received ৳${S.signup_bonus} signup bonus.`,
+          'bonus',
+          '/wallet',
+          io
+        ).catch(() => {});
+      }
+      for (const p of refPayouts) {
+        bus.emit('wallet', p.earnerId);
+        await createNotification(
+          p.earnerId,
+          `Level ${p.level} Referral Commission!`,
+          `You earned ৳${p.amount} because ${username} joined with your referral network.`,
+          'referral',
+          '/invite',
+          io
+        ).catch(() => {});
+      }
       res.json(sign(out));
     } catch (e) {
       if (e.code === 'ER_DUP_ENTRY') {
@@ -346,9 +371,35 @@ module.exports = function (app, { io } = {}) {
   app.post('/api/support/threads', userAuth, async (req, res) => {
     try {
       const subject = String((req.body && req.body.subject) || 'Support request').trim().slice(0, 120) || 'Support request';
+      const initialMessage = String((req.body && req.body.message) || '').trim().slice(0, 2000);
       const [r] = await pool.query('INSERT INTO support_threads(user_id,subject) VALUES(?,?)', [req.user.id, subject]);
       const thread = { id: r.insertId, userId: req.user.id, username: req.user.username, subject, status: 'open' };
       if (io) io.to('support-admins').emit('support_thread_created', thread);
+      if (initialMessage) {
+        const [mr] = await pool.query(
+          'INSERT INTO support_messages(thread_id,sender_type,sender_id,sender_name,message) VALUES(?,?,?,?,?)',
+          [r.insertId, 'user', req.user.id, req.user.username, initialMessage]
+        );
+        const out = {
+          id: mr.insertId,
+          threadId: Number(r.insertId),
+          senderType: 'user',
+          senderName: req.user.username,
+          message: initialMessage,
+          createdAt: new Date().toISOString()
+        };
+        if (io) {
+          io.to('support-thread-' + r.insertId).emit('support_message', out);
+          io.to('support-admins').emit('support_message', { ...out, userId: req.user.id, username: req.user.username });
+        }
+        forwardUserSupportToTelegram({
+          threadId: r.insertId,
+          userId: req.user.id,
+          username: req.user.username,
+          subject,
+          message: initialMessage
+        }).catch(() => {});
+      }
       res.json({ ok: true, thread });
     } catch (e) {
       console.error('support create', e);
@@ -376,7 +427,7 @@ module.exports = function (app, { io } = {}) {
       if (!message || message.length > 2000) {
         return res.status(400).json({ error: 'Message must be between 1 and 2000 characters' });
       }
-      const [[t]] = await pool.query('SELECT id,status FROM support_threads WHERE id=? AND user_id=?', [req.params.id, req.user.id]);
+      const [[t]] = await pool.query('SELECT id,status,subject FROM support_threads WHERE id=? AND user_id=?', [req.params.id, req.user.id]);
       if (!t) return res.status(404).json({ error: 'Support conversation not found' });
       if (t.status === 'closed') return res.status(409).json({ error: 'This support conversation is closed' });
       const [r] = await pool.query(
@@ -396,6 +447,13 @@ module.exports = function (app, { io } = {}) {
         io.to('support-thread-' + t.id).emit('support_message', out);
         io.to('support-admins').emit('support_message', { ...out, userId: req.user.id, username: req.user.username });
       }
+      forwardUserSupportToTelegram({
+        threadId: t.id,
+        userId: req.user.id,
+        username: req.user.username,
+        subject: t.subject,
+        message
+      }).catch(() => {});
       res.json({ ok: true, message: out });
     } catch (e) {
       console.error('support send', e);
@@ -413,25 +471,124 @@ module.exports = function (app, { io } = {}) {
     }
   });
 
+  // ---------- Referral / Invite Dashboard ----------
+  app.get('/api/referral', userAuth, async (req, res) => {
+    try {
+      const S = await getSettings();
+      const levels = S.referral_mode === 'multi'
+        ? S.referral_levels
+        : [{ level: 1, bonus: S.referral_bonus }];
+
+      const [directRows] = await pool.query(
+        'SELECT id,username,referral_paid AS firstDepositPaid,created_at AS createdAt FROM users WHERE referred_by=? ORDER BY id DESC LIMIT 50',
+        [req.user.id]
+      );
+
+      // Compute level-by-level network counts up to 5 levels safely
+      const levelCounts = [];
+      let frontier = [req.user.id];
+      const seen = new Set([req.user.id]);
+      let teamCount = 0;
+      const maxDepth = Math.max(levels.length, 1);
+      for (let lvl = 1; lvl <= maxDepth; lvl++) {
+        if (!frontier.length) {
+          levelCounts.push({ level: lvl, count: 0 });
+          continue;
+        }
+        const [children] = await pool.query(
+          'SELECT id FROM users WHERE referred_by IN (?)',
+          [frontier]
+        );
+        const nextFrontier = [];
+        for (const row of children) {
+          if (!seen.has(row.id)) {
+            seen.add(row.id);
+            nextFrontier.push(row.id);
+          }
+        }
+        levelCounts.push({ level: lvl, count: nextFrontier.length });
+        teamCount += nextFrontier.length;
+        frontier = nextFrontier;
+      }
+
+      const [[{ earned }]] = await pool.query(
+        'SELECT COALESCE(SUM(amount),0) AS earned FROM referral_commissions WHERE earner_id=?',
+        [req.user.id]
+      );
+      const [recentCommissions] = await pool.query(
+        `SELECT rc.id,rc.level,rc.amount,rc.source,rc.created_at AS createdAt,u.username AS fromUsername
+         FROM referral_commissions rc
+         LEFT JOIN users u ON u.id=rc.from_user_id
+         WHERE rc.earner_id=?
+         ORDER BY rc.id DESC LIMIT 30`,
+        [req.user.id]
+      );
+
+      const bonusText = S.signup_bonus > 0 ? `Get ৳${S.signup_bonus} signup bonus! ` : '';
+      res.json({
+        referralCode: req.user.referral_code,
+        inviteMessage: `Join Ludo Arena with my referral code ${req.user.referral_code}! ${bonusText}Play Ludo & win real prizes.`,
+        referralMode: S.referral_mode,
+        referralOn: S.referral_on,
+        referralBonusType: S.referral_bonus_type,
+        signupBonus: S.signup_bonus,
+        referralBonus: S.referral_bonus,
+        levels,
+        directCount: directRows.length,
+        teamCount,
+        levelCounts,
+        totalEarned: round2(earned || 0),
+        recentReferrals: directRows.map(x => ({
+          id: x.id,
+          username: x.username,
+          firstDepositPaid: Boolean(x.firstDepositPaid),
+          createdAt: x.createdAt
+        })),
+        recentCommissions: recentCommissions.map(x => ({
+          id: x.id,
+          level: Number(x.level),
+          amount: Number(x.amount),
+          source: x.source,
+          fromUsername: x.fromUsername || 'Player',
+          createdAt: x.createdAt
+        }))
+      });
+    } catch (e) {
+      console.error('referral', e);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
   // ---------- Wallet ----------
   app.get('/api/wallet', userAuth, async (req, res) => {
     try {
       const S = await getSettings();
       const [[{ n }]] = await pool.query("SELECT COUNT(*) n FROM deposits WHERE user_id=? AND status='approved'", [req.user.id]);
       const [[{ refs }]] = await pool.query('SELECT COUNT(*) refs FROM users WHERE referred_by=?', [req.user.id]);
+      const [[{ earned }]] = await pool.query(
+        'SELECT COALESCE(SUM(amount),0) AS earned FROM referral_commissions WHERE earner_id=?',
+        [req.user.id]
+      );
+      const levels = S.referral_mode === 'multi' ? S.referral_levels : [{ level: 1, bonus: S.referral_bonus }];
       res.json({
         balance: Number(req.user.coins),
         coins: Number(req.user.coins),
+        signupBonus: S.signup_bonus,
         referralCode: req.user.referral_code,
         referralBonus: S.referral_bonus,
         referralCount: refs,
         referralOn: S.referral_on,
+        referralMode: S.referral_mode,
+        referralBonusType: S.referral_bonus_type,
+        referralLevels: levels,
+        referralTotalEarned: round2(earned || 0),
         minDeposit: S.min_deposit,
         maxDeposit: S.max_deposit,
         minWithdraw: S.min_withdraw,
         maxWithdraw: S.max_withdraw,
         payAccounts: S.pay_accounts,
         withdrawMethods: S.withdraw_methods,
+        withdrawMethodItems: S.withdraw_method_items,
         canWithdraw: !S.withdraw_requires_deposit || n > 0,
         withdrawRequiresDeposit: !!S.withdraw_requires_deposit,
         notice: S.notice

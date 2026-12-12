@@ -14,6 +14,7 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppConfig
+import com.example.core.LudoSoundEngine
 import com.example.data.local.SessionStore
 import com.example.data.model.ApiResult
 import com.example.data.model.AppMessages
@@ -23,6 +24,7 @@ import com.example.data.model.GameState
 import com.example.data.model.GiftEvent
 import com.example.data.model.GiftItem
 import com.example.data.model.MatchmakingState
+import com.example.data.model.ReferralOverview
 import com.example.data.model.RegisterRequest
 import com.example.data.model.ServerNotificationDto
 import com.example.data.model.SocketConnectionStatus
@@ -95,6 +97,9 @@ data class AppUiState(
     val walletError: String? = null,
     val walletActionMessage: String? = null,
     val walletSubmitSuccessTick: Int = 0,
+    val referralOverview: ReferralOverview? = null,
+    val isReferralLoading: Boolean = false,
+    val referralError: String? = null,
     val notifications: List<ServerNotificationDto> = emptyList(),
     val isNotificationsLoading: Boolean = false,
     val notificationsError: String? = null,
@@ -109,7 +114,7 @@ data class AppUiState(
     val supportMessagesError: String? = null,
     val isSendingSupportMessage: Boolean = false,
     val supportSendError: String? = null,
-    val soundEnabled: Boolean = false,
+    val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val reducedMotion: Boolean = false,
     val micEnabled: Boolean = false,
@@ -129,6 +134,7 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
     private val sessionStore = SessionStore(application)
     private val apiClient = LudoApiClient()
     private val socketManager = LudoSocketManager()
+    private val soundEngine = LudoSoundEngine(application)
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
@@ -272,6 +278,15 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
         }
 
         viewModelScope.launch {
+            socketManager.liveNotifications.collect { notif ->
+                val text = listOf(notif.title, notif.body).filter { it.isNotBlank() }.joinToString(": ")
+                if (text.isNotBlank()) {
+                    _uiState.update { it.copy(snackbarMessage = text) }
+                }
+            }
+        }
+
+        viewModelScope.launch {
             socketManager.supportSignals.collect { signaledThreadId ->
                 loadSupportThreads(silent = true)
                 val activeId = _uiState.value.activeSupportThreadId
@@ -398,6 +413,7 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
                     }
                     loadTiers()
                     loadWallet()
+                    loadReferral(silent = true)
                     loadHistory()
                     loadNotifications(silent = true)
                     loadSupportThreads(silent = true)
@@ -463,6 +479,7 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
                     }
                     loadTiers()
                     loadWallet()
+                    loadReferral(silent = true)
                     loadHistory()
                     loadNotifications(silent = true)
                     loadSupportThreads(silent = true)
@@ -531,11 +548,17 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
                             isAuthSubmitting = false,
                             currentUser = auth.user.copy(email = auth.user.email ?: cleanEmail),
                             token = auth.token,
-                            authError = null
+                            authError = null,
+                            snackbarMessage = if (auth.user.coinsValue > 0.0) {
+                                "Welcome! ${AppMessages.formatTaka(auth.user.coinsValue)} signup bonus credited to your wallet."
+                            } else {
+                                it.snackbarMessage
+                            }
                         )
                     }
                     loadTiers()
                     loadWallet()
+                    loadReferral(silent = true)
                     loadHistory()
                     loadNotifications(silent = true)
                     loadSupportThreads(silent = true)
@@ -749,6 +772,40 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
                 }
                 is ApiResult.Error -> {
                     _uiState.update { it.copy(isWalletOverviewLoading = false) }
+                    if (res.isAuthError) logoutWithReason(res.message)
+                }
+            }
+        }
+    }
+
+    fun loadReferral(silent: Boolean = false) {
+        val token = _uiState.value.token ?: return
+        if (_uiState.value.isReferralLoading) return
+        viewModelScope.launch {
+            if (!silent) {
+                _uiState.update { it.copy(isReferralLoading = true, referralError = null) }
+            }
+            when (val res = apiClient.getReferral(token)) {
+                is ApiResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isReferralLoading = false,
+                            referralOverview = res.data,
+                            referralError = null
+                        )
+                    }
+                }
+                is ApiResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isReferralLoading = false,
+                            referralError = when {
+                                res.isEndpointMissing -> null
+                                silent && it.referralOverview != null -> null
+                                else -> res.message
+                            }
+                        )
+                    }
                     if (res.isAuthError) logoutWithReason(res.message)
                 }
             }
@@ -1130,6 +1187,37 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
         socketManager.manualReconnect()
     }
 
+    private val isGameAudioActive: Boolean
+        get() = _uiState.value.soundEnabled && _uiState.value.speakerEnabled
+
+    fun playDiceSound() {
+        if (isGameAudioActive) soundEngine.playDiceRoll()
+    }
+
+    fun playTokenStepSound() {
+        if (isGameAudioActive) soundEngine.playTokenStep()
+    }
+
+    fun playTokenOutSound() {
+        if (isGameAudioActive) soundEngine.playTokenOut()
+    }
+
+    fun playCaptureSound() {
+        if (isGameAudioActive) soundEngine.playCapture()
+    }
+
+    fun playTokenHomeSound() {
+        if (isGameAudioActive) soundEngine.playTokenHome()
+    }
+
+    fun playYourTurnSound() {
+        if (isGameAudioActive) soundEngine.playYourTurn()
+    }
+
+    fun playWinSound() {
+        if (isGameAudioActive) soundEngine.playWinFanfare()
+    }
+
     fun rollDice() {
         val current = gameState.value
         if (current != null && !current.canCurrentPlayerRoll()) return
@@ -1137,9 +1225,10 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isDiceRolling = true) }
             triggerHaptic(35L)
+            playDiceSound()
             val result = socketManager.rollDice()
             if (result.ok) {
-                delay(240L)
+                delay(280L)
             }
             _uiState.update {
                 it.copy(
@@ -1293,11 +1382,10 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun leaveCurrentMatch() {
         viewModelScope.launch {
-            val wasPlaying = gameState.value?.let { it.isPlaying && !it.isFinished } == true
             val leaveRes = socketManager.leaveRoom()
             sessionStore.saveRoomCode(null)
             socketManager.clearRoomData()
-            if (wasPlaying || !leaveRes.ok) {
+            if (!leaveRes.ok) {
                 val token = _uiState.value.token
                 socketManager.disconnect(clearRoomState = true)
                 if (!token.isNullOrBlank()) {
@@ -1685,6 +1773,7 @@ class LudoAppViewModel(application: Application) : AndroidViewModel(application)
         networkCallback?.let { cb ->
             runCatching { cm?.unregisterNetworkCallback(cb) }
         }
+        soundEngine.release()
         socketManager.disconnect(clearRoomState = true)
     }
 }

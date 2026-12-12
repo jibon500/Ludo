@@ -77,30 +77,39 @@ fun ClassicLudoBoard(
     mySeat: Int?,
     reducedMotion: Boolean,
     onTokenTap: (Int) -> Unit,
+    onStepSound: () -> Unit = {},
+    onTokenOutSound: () -> Unit = {},
+    onCaptureSound: () -> Unit = {},
+    onHomeSound: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeSeats = remember(gameState.players) {
-        gameState.players.map { it.seat }.toSet()
+        gameState.players.filter { !it.left }.map { it.seat }.toSet()
     }
     val isMyTurnToMove = mySeat != null && gameState.turn == mySeat && gameState.canCurrentPlayerMove()
     val movableIndices = remember(gameState, mySeat) {
         if (!isMyTurnToMove || mySeat == null) emptySet()
         else {
-            val myPlayer = gameState.players.firstOrNull { it.seat == mySeat }
+            val myPlayer = gameState.players.firstOrNull { it.seat == mySeat && !it.left }
             myPlayer?.tokens?.mapIndexedNotNull { idx, pos ->
                 if (LudoEngine.canTokenMove(pos, gameState.dice)) idx else null
             }?.toSet() ?: emptySet()
         }
     }
 
-    // Track previous server positions for step-by-step & capture animations
-    val previousPositions = remember { mutableStateMapOf<TokenVisualKey, Int>() }
-    val animatedPositions = remember { mutableStateMapOf<TokenVisualKey, BoardPoint>() }
-    var captureBurst by remember { mutableStateOf<CaptureBurst?>(null) }
+    // Track previous server positions for step-by-step, capture & sound effects
+    val previousPositions = remember(gameState.code) { mutableStateMapOf<TokenVisualKey, Int>() }
+    val animatedPositions = remember(gameState.code) { mutableStateMapOf<TokenVisualKey, BoardPoint>() }
+    var captureBurst by remember(gameState.code) { mutableStateOf<CaptureBurst?>(null) }
 
     LaunchedEffect(gameState.players, reducedMotion) {
         coroutineScope {
             val currentKeys = mutableSetOf<TokenVisualKey>()
+            var playedOutSound = false
+            var playedCaptureSound = false
+            var playedHomeSound = false
+            var playedStepSound = false
+
             gameState.players.forEach { player ->
                 player.tokens.forEachIndexed { idx, targetPos ->
                     val key = TokenVisualKey(player.seat, idx)
@@ -108,10 +117,36 @@ fun ClassicLudoBoard(
                     val oldPos = previousPositions[key]
                     previousPositions[key] = targetPos
 
-                    if (oldPos == null || reducedMotion || oldPos == targetPos) {
+                    if (player.left) {
                         animatedPositions[key] = LudoEngine.getCellCenter(player.seat, targetPos, idx)
+                    } else if (oldPos == null || oldPos == targetPos) {
+                        animatedPositions[key] = LudoEngine.getCellCenter(player.seat, targetPos, idx)
+                    } else if (reducedMotion) {
+                        animatedPositions[key] = LudoEngine.getCellCenter(player.seat, targetPos, idx)
+                        when {
+                            oldPos == -1 && targetPos >= 0 && !playedOutSound -> {
+                                playedOutSound = true
+                                onTokenOutSound()
+                            }
+                            oldPos >= 0 && targetPos == -1 && !playedCaptureSound -> {
+                                playedCaptureSound = true
+                                onCaptureSound()
+                            }
+                            oldPos < 56 && targetPos == 56 && !playedHomeSound -> {
+                                playedHomeSound = true
+                                onHomeSound()
+                            }
+                            !playedStepSound -> {
+                                playedStepSound = true
+                                onStepSound()
+                            }
+                        }
                     } else if (oldPos >= 0 && targetPos == -1) {
                         // Captured: show burst at oldPos and smoothly return to base
+                        if (!playedCaptureSound) {
+                            playedCaptureSound = true
+                            onCaptureSound()
+                        }
                         val oldPoint = LudoEngine.getCellCenter(player.seat, oldPos, idx)
                         val basePoint = LudoEngine.getCellCenter(player.seat, -1, idx)
                         captureBurst = CaptureBurst(oldPoint, seatColor(player.seat))
@@ -127,14 +162,27 @@ fun ClassicLudoBoard(
                             animatedPositions[key] = basePoint
                         }
                     } else {
+                        val leavingBase = oldPos == -1 && targetPos >= 0
+                        val reachingHome = oldPos < 56 && targetPos == 56
+                        if (leavingBase && !playedOutSound) {
+                            playedOutSound = true
+                            onTokenOutSound()
+                        }
                         val steps = LudoEngine.buildStepPath(oldPos, targetPos)
                         launch {
                             for (stepPos in steps.drop(1)) {
                                 val nextPt = LudoEngine.getCellCenter(player.seat, stepPos, idx)
                                 animatedPositions[key] = nextPt
+                                if (!leavingBase) {
+                                    onStepSound()
+                                }
                                 delay(95L)
                             }
                             animatedPositions[key] = LudoEngine.getCellCenter(player.seat, targetPos, idx)
+                            if (reachingHome && !playedHomeSound) {
+                                playedHomeSound = true
+                                onHomeSound()
+                            }
                         }
                     }
                 }
@@ -161,7 +209,7 @@ fun ClassicLudoBoard(
 
     val renderedTokens = remember(gameState.players, animatedPositions.toMap()) {
         // Group tokens sharing almost identical board cell centers so stacked pawns offset cleanly
-        val raw = gameState.players.flatMap { player ->
+        val raw = gameState.players.filter { !it.left }.flatMap { player ->
             player.tokens.mapIndexed { idx, pos ->
                 val key = TokenVisualKey(player.seat, idx)
                 val pt = animatedPositions[key] ?: LudoEngine.getCellCenter(player.seat, pos, idx)

@@ -1,7 +1,15 @@
+const fs = require('fs');
+const path = require('path');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const SECRET = require('./secret');
-const { pool, bus, round2, getSettings, saveSettings, adjust, tx } = require('./db');
+const { pool, bus, round2, getSettings, saveSettings, adjust, tx, distributeReferralRewards } = require('./db');
+const {
+  verifyAndConnectTelegram,
+  disconnectTelegram,
+  sendTelegramTestMessage,
+  getTelegramStatus
+} = require('./telegram');
 
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
@@ -119,8 +127,8 @@ module.exports = function (app, { activeRooms, activeRoomsList, io } = {}) {
 
   app.post(A + '/deposits/:id/approve', auth, wrap(async (req, res) => {
     const S = await getSettings();
-    let uid, amt, method;
-    let refId = null;
+    let uid, amt, method, depositorName = '';
+    let refPayouts = [];
     await tx(async c => {
       const [[d]] = await c.query('SELECT * FROM deposits WHERE id=? FOR UPDATE', [req.params.id]);
       if (!d) throw new Error('Not found');
@@ -134,17 +142,28 @@ module.exports = function (app, { activeRooms, activeRoomsList, io } = {}) {
       ]);
       await adjust(c, uid, amt, 'deposit', 'd' + d.id, `Deposit ${d.method} ${d.trx_id}`);
       const [[u]] = await c.query('SELECT referred_by, referral_paid, username FROM users WHERE id=? FOR UPDATE', [uid]);
-      if (S.referral_on === 'first_deposit' && S.referral_bonus > 0 && u.referred_by && !u.referral_paid) {
-        await adjust(c, u.referred_by, S.referral_bonus, 'referral_bonus', 'u' + uid, 'Referral: ' + u.username);
-        await c.query('UPDATE users SET referral_paid=1 WHERE id=?', [uid]);
-        refId = u.referred_by;
+      depositorName = (u && u.username) || 'Player';
+      if (S.referral_on === 'first_deposit' && u && u.referred_by && !u.referral_paid) {
+        refPayouts = await distributeReferralRewards(c, {
+          triggerUserId: uid,
+          triggerUsername: depositorName,
+          source: 'first_deposit',
+          baseAmount: amt,
+          settings: S
+        });
       }
     });
     bus.emit('wallet', uid);
     await notifyUser(uid, 'Deposit Approved', `৳${amt} via ${method} has been credited to your wallet.`, 'deposit', '/wallet');
-    if (refId) {
-      bus.emit('wallet', refId);
-      await notifyUser(refId, 'Referral Bonus Credited', `You earned ৳${S.referral_bonus} referral bonus!`, 'referral', '/wallet');
+    for (const p of refPayouts) {
+      bus.emit('wallet', p.earnerId);
+      await notifyUser(
+        p.earnerId,
+        `Level ${p.level} Referral Commission!`,
+        `You earned ৳${p.amount} from ${depositorName}'s first deposit!`,
+        'referral',
+        '/invite'
+      );
     }
     res.json({ ok: true });
   }));
@@ -264,6 +283,7 @@ module.exports = function (app, { activeRooms, activeRoomsList, io } = {}) {
       const [[u]] = await c.query('SELECT id FROM users WHERE id=? FOR UPDATE', [uid]);
       if (!u) return false;
       await c.query('UPDATE users SET referred_by=NULL WHERE referred_by=?', [uid]);
+      await c.query('DELETE FROM referral_commissions WHERE earner_id=? OR from_user_id=?', [uid, uid]);
       await c.query('DELETE FROM password_resets WHERE user_id=?', [uid]);
       await c.query('DELETE FROM notifications WHERE user_id=?', [uid]);
       await c.query('DELETE m FROM support_messages m JOIN support_threads t ON t.id=m.thread_id WHERE t.user_id=?', [uid]);
@@ -401,6 +421,47 @@ module.exports = function (app, { activeRooms, activeRoomsList, io } = {}) {
     res.json({ ok: true });
   }));
 
+  // ---------- Payment Method Image Upload ----------
+  app.post(A + '/upload-payment-image', auth, wrap(async (req, res) => {
+    const dataUrl = String((req.body && req.body.dataUrl) || '').trim();
+    const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) {
+      return res.status(400).json({ error: 'Please select a valid PNG, JPG, WEBP, or GIF image.' });
+    }
+    const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const buf = Buffer.from(match[2], 'base64');
+    if (!buf.length || buf.length > 3 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image size must be under 3 MB.' });
+    }
+    const dir = path.join(__dirname, 'uploads', 'payments');
+    fs.mkdirSync(dir, { recursive: true });
+    const filename = `pay_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(dir, filename), buf);
+    res.json({ ok: true, imageUrl: `/uploads/payments/${filename}` });
+  }));
+
+  // ---------- Telegram Support Bot Integration ----------
+  app.get(A + '/telegram', auth, wrap(async (req, res) => {
+    res.json(await getTelegramStatus());
+  }));
+  app.post(A + '/telegram/connect', auth, wrap(async (req, res) => {
+    const b = req.body || {};
+    const status = await verifyAndConnectTelegram({
+      botToken: b.botToken,
+      botUsername: b.botUsername,
+      adminChatId: b.adminChatId
+    });
+    res.json({ ok: true, telegram: status });
+  }));
+  app.post(A + '/telegram/test', auth, wrap(async (req, res) => {
+    await sendTelegramTestMessage();
+    res.json({ ok: true });
+  }));
+  app.post(A + '/telegram/disconnect', auth, wrap(async (req, res) => {
+    const status = await disconnectTelegram();
+    res.json({ ok: true, telegram: status });
+  }));
+
   // ---------- Settings ----------
   app.get(A + '/settings', auth, wrap(async (req, res) => res.json(await getSettings())));
   app.put(A + '/settings', auth, wrap(async (req, res) => {
@@ -424,18 +485,63 @@ module.exports = function (app, { activeRooms, activeRoomsList, io } = {}) {
       if (!['signup', 'first_deposit'].includes(b.referral_on)) return res.status(400).json({ error: 'Bad referral_on' });
       out.referral_on = b.referral_on;
     }
+    if ('referral_mode' in b) {
+      if (!['single', 'multi'].includes(b.referral_mode)) return res.status(400).json({ error: 'referral_mode must be single or multi' });
+      out.referral_mode = b.referral_mode;
+    }
+    if ('referral_bonus_type' in b) {
+      if (!['fixed', 'percent'].includes(b.referral_bonus_type)) return res.status(400).json({ error: 'referral_bonus_type must be fixed or percent' });
+      out.referral_bonus_type = b.referral_bonus_type;
+    }
+    if ('referral_levels' in b) {
+      if (!Array.isArray(b.referral_levels)) return res.status(400).json({ error: 'referral_levels must be a list' });
+      const lvls = b.referral_levels
+        .slice(0, 5)
+        .map((x, idx) => ({
+          level: idx + 1,
+          bonus: Math.max(0, round2(Number(x && x.bonus) || 0))
+        }));
+      if (lvls.length) {
+        out.referral_levels = lvls;
+        if (!('referral_bonus' in out)) out.referral_bonus = lvls[0].bonus;
+      }
+    }
     if ('withdraw_requires_deposit' in b) out.withdraw_requires_deposit = b.withdraw_requires_deposit ? 1 : 0;
     if ('notice' in b) out.notice = clip(b.notice, 300);
     if ('pay_accounts' in b) {
       if (!Array.isArray(b.pay_accounts)) return res.status(400).json({ error: 'pay_accounts must be a list' });
       out.pay_accounts = b.pay_accounts
         .slice(0, 10)
-        .map(a => ({ method: clip(a.method, 16).trim(), number: clip(a.number, 20).trim(), note: clip(a.note, 60).trim() }))
+        .map(a => ({
+          method: clip(a.method, 24).trim(),
+          number: clip(a.number, 24).trim(),
+          note: clip(a.note, 80).trim(),
+          imageUrl: clip(a.imageUrl, 300).trim()
+        }))
         .filter(a => a.method && a.number);
     }
-    if ('withdraw_methods' in b) {
+    if ('withdraw_method_items' in b) {
+      if (!Array.isArray(b.withdraw_method_items)) return res.status(400).json({ error: 'withdraw_method_items must be a list' });
+      const items = b.withdraw_method_items
+        .slice(0, 10)
+        .map(x => ({
+          method: clip(x && x.method, 24).trim(),
+          note: clip(x && x.note, 80).trim(),
+          imageUrl: clip(x && x.imageUrl, 300).trim()
+        }))
+        .filter(x => x.method);
+      out.withdraw_method_items = items;
+      out.withdraw_methods = items.map(x => x.method);
+    } else if ('withdraw_methods' in b) {
       if (!Array.isArray(b.withdraw_methods)) return res.status(400).json({ error: 'withdraw_methods must be a list' });
-      out.withdraw_methods = b.withdraw_methods.slice(0, 10).map(x => clip(x, 16).trim()).filter(Boolean);
+      const prev = (await getSettings()).withdraw_method_items || [];
+      const prevMap = new Map(prev.map(x => [String(x.method || '').toLowerCase(), x]));
+      const names = b.withdraw_methods.slice(0, 10).map(x => clip(x, 24).trim()).filter(Boolean);
+      out.withdraw_methods = names;
+      out.withdraw_method_items = names.map(name => {
+        const old = prevMap.get(name.toLowerCase());
+        return old ? { ...old, method: name } : { method: name, note: '', imageUrl: '' };
+      });
     }
     await saveSettings(out);
     res.json(await getSettings());

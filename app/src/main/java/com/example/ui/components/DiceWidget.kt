@@ -14,12 +14,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -142,6 +147,7 @@ fun LudoDiceWidget(
 fun SeatDiceButton(
     seat: Int,
     diceValue: Int?,
+    lastDiceValue: Int? = null,
     isSeatTurn: Boolean,
     isMySeat: Boolean,
     canRoll: Boolean,
@@ -153,6 +159,7 @@ fun SeatDiceButton(
     modifier: Modifier = Modifier
 ) {
     val interactive = isMySeat && isSeatTurn && canRoll && !isRolling
+    val shownValue = if (isSeatTurn) (diceValue ?: 0) else (lastDiceValue ?: 0)
     val pulseTransition = rememberInfiniteTransition(label = "seat_dice_$seat")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 1f,
@@ -164,51 +171,76 @@ fun SeatDiceButton(
         label = "seat_dice_scale_$seat"
     )
     val spinZ by animateFloatAsState(
-        targetValue = if (interactive && isRolling && !reducedMotion) 360f else 0f,
-        animationSpec = tween(420),
+        targetValue = if (isSeatTurn && isRolling && !reducedMotion) 360f else 0f,
+        animationSpec = tween(360),
         label = "seat_dice_spin_$seat"
     )
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(size)
-            .scale(pulseScale)
-            .graphicsLayer { rotationZ = spinZ }
-            .alpha(if (isSeatTurn) 1f else 0.42f)
-            .clip(RoundedCornerShape(11.dp))
-            .background(
-                when {
-                    interactive || isSeatTurn -> Brush.linearGradient(listOf(Color.White, Color(0xFFE2E8F0)))
-                    else -> Brush.linearGradient(listOf(NavySurfaceElevated, NavyMidnight))
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(size)
+                .scale(pulseScale)
+                .graphicsLayer { rotationZ = spinZ }
+                .alpha(if (isSeatTurn) 1f else 0.36f)
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    when {
+                        interactive || isSeatTurn -> Brush.linearGradient(listOf(Color.White, Color(0xFFE2E8F0)))
+                        else -> Brush.linearGradient(listOf(NavySurfaceElevated, NavyMidnight))
+                    }
+                )
+                .border(
+                    width = if (interactive) 2.5.dp else if (isSeatTurn) 1.8.dp else 1.dp,
+                    color = when {
+                        interactive -> GoldPrimary
+                        isSeatTurn -> seatColor
+                        else -> NavyBorder
+                    },
+                    shape = RoundedCornerShape(11.dp)
+                )
+                .clickable(enabled = interactive, onClick = onRollClick)
+                .testTag("seat_dice_button_$seat")
+                .semantics {
+                    contentDescription = when {
+                        interactive -> "Roll dice for your turn"
+                        isSeatTurn -> "Player dice value $shownValue"
+                        else -> "Locked dice for seat $seat"
+                    }
                 }
+        ) {
+            DiceCubeCanvas(
+                value = shownValue,
+                isWhiteCube = interactive || isSeatTurn,
+                accentColor = if (interactive) GoldPrimary else seatColor,
+                modifier = Modifier.size(size)
             )
-            .border(
-                width = if (interactive) 2.2.dp else 1.2.dp,
-                color = when {
-                    interactive -> GoldPrimary
-                    isSeatTurn -> seatColor
-                    else -> NavyBorder
-                },
-                shape = RoundedCornerShape(11.dp)
-            )
-            .clickable(enabled = interactive, onClick = onRollClick)
-            .testTag("seat_dice_button_$seat")
-            .semantics {
-                contentDescription = when {
-                    interactive -> "Roll dice for your turn"
-                    isSeatTurn -> "Player dice value ${diceValue ?: 0}"
-                    else -> "Locked dice for seat $seat"
+        }
+
+        if (isSeatTurn && diceValue != null && diceValue in 1..6) {
+            Surface(
+                color = GoldPrimary,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-4).dp)
+                    .size(18.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = diceValue.toString(),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = NavyMidnight
+                    )
                 }
             }
-    ) {
-        DiceCubeCanvas(
-            value = if (isSeatTurn) (diceValue ?: 0) else 0,
-            isWhiteCube = interactive || isSeatTurn,
-            accentColor = if (interactive) GoldPrimary else seatColor,
-            modifier = Modifier.size(size)
-        )
+        }
     }
 }
 

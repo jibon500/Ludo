@@ -128,6 +128,7 @@ data class WalletMethodInfo(
     val name: String,
     val accountNumber: String? = null,
     val instructions: String? = null,
+    val imageUrl: String? = null,
     val minDeposit: Double? = null,
     val maxDeposit: Double? = null,
     val minWithdraw: Double? = null,
@@ -135,10 +136,49 @@ data class WalletMethodInfo(
     val enabled: Boolean = true
 )
 
+data class ReferralLevelInfo(
+    val level: Int,
+    val bonus: Double,
+    val count: Int = 0
+)
+
+data class ReferredMemberDto(
+    val id: String,
+    val username: String,
+    val firstDepositPaid: Boolean = false,
+    val createdAt: String? = null
+)
+
+data class ReferralCommissionDto(
+    val id: String,
+    val level: Int,
+    val amount: Double,
+    val source: String = "first_deposit",
+    val fromUsername: String = "Player",
+    val createdAt: String? = null
+)
+
+data class ReferralOverview(
+    val referralCode: String? = null,
+    val inviteMessage: String? = null,
+    val referralMode: String = "single", // "single" or "multi"
+    val referralOn: String = "first_deposit", // "signup" or "first_deposit"
+    val referralBonusType: String = "fixed", // "fixed" or "percent"
+    val signupBonus: Double = 0.0,
+    val referralBonus: Double = 0.0,
+    val levels: List<ReferralLevelInfo> = emptyList(),
+    val directCount: Int = 0,
+    val teamCount: Int = 0,
+    val totalEarned: Double = 0.0,
+    val recentReferrals: List<ReferredMemberDto> = emptyList(),
+    val recentCommissions: List<ReferralCommissionDto> = emptyList()
+)
+
 data class WalletOverview(
     val balance: Long,
     val methods: List<WalletMethodInfo> = emptyList(),
     val withdrawMethods: List<String> = emptyList(),
+    val withdrawMethodItems: List<WalletMethodInfo> = emptyList(),
     val minDeposit: Double? = null,
     val maxDeposit: Double? = null,
     val minWithdraw: Double? = null,
@@ -146,10 +186,15 @@ data class WalletOverview(
     val instructions: String? = null,
     val withdrawRestriction: String? = null,
     val canWithdraw: Boolean = true,
+    val signupBonus: Double = 0.0,
     val referralCode: String? = null,
     val referralBonus: Double = 0.0,
     val referralCount: Int = 0,
     val referralOn: String? = null,
+    val referralMode: String = "single",
+    val referralBonusType: String = "fixed",
+    val referralLevels: List<ReferralLevelInfo> = emptyList(),
+    val referralTotalEarned: Double = 0.0,
     val balanceValue: Double = balance.toDouble()
 )
 
@@ -162,7 +207,7 @@ data class WalletActionResponse(
 
 data class WalletTransactionDto(
     val id: String,
-    val type: String, // "deposit", "withdraw", "withdraw_refund", "entry", "refund", "win", "gift", etc.
+    val type: String, // "deposit", "withdraw", "withdraw_refund", "entry", "refund", "win", "gift", "signup_bonus", "referral_bonus"
     val amount: Long,
     val balanceAfter: Long? = null,
     val method: String? = null,
@@ -191,6 +236,9 @@ data class ServerNotificationDto(
     val title: String,
     val body: String,
     val type: String = "system",
+    val link: String? = null,
+    val tierId: Int? = null,
+    val playerCount: Int? = null,
     val isRead: Boolean = false,
     val createdAt: String? = null
 )
@@ -253,7 +301,14 @@ data class PlayerState(
     val seat: Int,
     val name: String,
     val tokens: List<Int>,
-    val online: Boolean
+    val online: Boolean,
+    val left: Boolean = false
+)
+
+data class DiceRollInfo(
+    val seat: Int,
+    val value: Int,
+    val seq: Long = 0L
 )
 
 data class GameState(
@@ -268,6 +323,7 @@ data class GameState(
     val hostName: String?,
     val hostSeat: Int?,
     val players: List<PlayerState>,
+    val lastRoll: DiceRollInfo? = null,
     val tierId: Int? = null,
     val entryFee: Long? = null,
     val prizePool: Long? = null,
