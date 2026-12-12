@@ -1,0 +1,72 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Ludo</title>
+<style>
+:root{--bg:#f4f5f7;--fg:#1a1a1a;--card:#fff;--bd:#d9dce1}
+@media(prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#eee;--card:#22262b;--bd:#3a3f46}}
+body{margin:0 auto;padding:12px;max-width:520px;font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:12px}
+input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--bd);margin:3px 0;box-sizing:border-box}
+input{width:100%;background:var(--card);color:var(--fg)}
+button{background:#3b6cf6;color:#fff;border:0;cursor:pointer}button:disabled{opacity:.35}
+.t{width:58px;margin:2px;font-weight:600}
+#log{height:120px;overflow:auto;font-size:14px}
+#dice{font-size:40px;font-weight:700}
+#fx{min-height:28px;font-size:20px}
+</style></head><body>
+<div class="c" id="auth"><b>Ludo</b>
+<input id="u" placeholder="ইউজারনেম" autocomplete="username">
+<input id="p" type="password" placeholder="পাসওয়ার্ড" autocomplete="current-password">
+<button onclick="auth('login')">লগইন</button> <button onclick="auth('register')">রেজিস্টার</button></div>
+<div class="c" id="lobby" hidden><div id="who"></div>
+<button onclick="mk()">নতুন রুম</button>
+<input id="jc" placeholder="রুম কোড" maxlength="5"><button onclick="jn()">রুমে ঢোকো</button></div>
+<div id="room" hidden>
+<div class="c">রুম: <b id="code"></b> <span id="coins"></span><div id="pl"></div>
+<div id="dice">-</div><span id="tm"></span><div id="msg"></div>
+<button id="roll">ডাইস ফেলো</button> <button id="start">খেলা শুরু</button></div>
+<div class="c"><div id="fx"></div><div id="gf"></div></div>
+<div class="c"><div id="log"></div><input id="ci" placeholder="মেসেজ লেখো"><button id="cs">পাঠাও</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id),COL=['#e53935','#43a047','#f9a825','#1e88e5'];
+let tok=localStorage.tok,sock,me,st;
+async function auth(k){
+  const r=await fetch('/api/'+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('u').value,password:$('p').value})});
+  const d=await r.json(); if(!r.ok)return alert(d.error);
+  tok=d.token; localStorage.tok=tok; go();
+}
+async function go(){
+  const r=await fetch('/api/me',{headers:{Authorization:'Bearer '+tok}});
+  if(!r.ok){localStorage.removeItem('tok');return}
+  me=await r.json(); $('auth').hidden=true; $('lobby').hidden=false; coins();
+  sock=io({auth:{token:tok}});
+  sock.on('state',s=>{st=s;render()});
+  sock.on('chat',m=>{const d=document.createElement('div');d.textContent=m.name+': '+m.msg;$('log').append(d);$('log').scrollTop=1e9});
+  sock.on('gift',g=>{$('fx').textContent=g.from+' → '+g.icon+' '+g.name;setTimeout(()=>$('fx').textContent='',3000)});
+  const gs=await (await fetch('/api/gifts')).json();
+  $('gf').innerHTML=gs.map(g=>`<button data-g="${g.id}">${g.icon} ${g.price}</button>`).join(' ');
+}
+function coins(){$('who').textContent=me.username;$('coins').textContent='কয়েন: '+me.coins}
+const rep=r=>{if(!r.ok)alert(r.error)};
+function mk(){sock.emit('create_room',{},rep)}
+function jn(){sock.emit('join_room',{code:$('jc').value},rep)}
+const mine=()=>st.players[st.turn]&&st.players[st.turn].name===me.username;
+const can=(p,k)=>st.status==='playing'&&mine()&&p.name===me.username&&st.dice!=null&&(p.tokens[k]<0?st.dice===6:p.tokens[k]+st.dice<=56);
+function render(){
+  $('lobby').hidden=true;$('room').hidden=false;$('code').textContent=st.code;
+  $('pl').innerHTML=st.players.map((p,i)=>`<div><b style="color:${COL[p.seat]}">${p.name}${p.online?'':' (অফলাইন)'}${st.status==='playing'&&st.turn===i?' ◀':''}</b><br>`+
+    p.tokens.map((t,k)=>`<button class="t" style="background:${COL[p.seat]}" data-k="${k}" ${can(p,k)?'':'disabled'}>${t<0?'বেস':t===56?'হোম':t}</button>`).join('')+'</div>').join('');
+  $('dice').textContent=st.dice==null?'-':st.dice;
+  $('roll').disabled=!(st.status==='playing'&&mine()&&st.dice==null);
+  $('start').hidden=!(st.status==='waiting'&&st.players[0].name===me.username);
+  $('start').disabled=st.players.length<2;
+  $('msg').textContent=st.status==='finished'?'বিজয়ী: '+st.winner:st.status==='waiting'?'প্লেয়ারের জন্য অপেক্ষা...':'';
+}
+setInterval(()=>{$('tm').textContent=st&&st.status==='playing'?Math.max(0,Math.ceil((st.deadline-Date.now())/1000))+' সেকেন্ড':''},500);
+$('pl').onclick=e=>{const k=e.target.dataset.k;if(k!==undefined)sock.emit('move_token',+k)};
+$('roll').onclick=()=>sock.emit('roll_dice');
+$('start').onclick=()=>sock.emit('start_game');
+$('cs').onclick=()=>{if($('ci').value){sock.emit('chat',$('ci').value);$('ci').value=''}};
+$('gf').onclick=e=>{const g=e.target.dataset.g;if(g)sock.emit('send_gift',{giftId:+g},r=>{if(!r.ok)alert(r.error);else{me.coins=r.coins;coins()}})};
+if(tok)go();
+</script></body></html>

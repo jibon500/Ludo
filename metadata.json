@@ -1,0 +1,6 @@
+{
+  "name": "Ludo Arena",
+  "description": "Real-time multiplayer Ludo game platform connected to https://ludo.8com.shop",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

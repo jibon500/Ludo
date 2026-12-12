@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ludo Admin</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#e8eaf0;--mut:#8b93a5;--pri:#4c7dff;--ok:#2fb35f;--bad:#e5484d;--warn:#e0a31a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,sans-serif}
+button,input,select{font:inherit;color:var(--tx);background:#10131a;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer;background:var(--pri);border:0;font-weight:600}button.ghost{background:#222734}button.ok{background:var(--ok)}button.bad{background:var(--bad)}button.sm{padding:4px 9px;font-size:12px}
+button:disabled{opacity:.5}
+.login{max-width:340px;margin:12vh auto;padding:24px;background:var(--card);border:1px solid var(--line);border-radius:14px;display:grid;gap:10px}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header h1{font-size:16px;margin:0 10px 0 0}nav{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+nav button{background:#222734;position:relative}nav button.on{background:var(--pri)}
+.badge{background:var(--bad);border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px}
+main{padding:14px;max-width:1200px;margin:auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.card b{display:block;font-size:22px;margin-top:2px}.card span{color:var(--mut);font-size:12px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:620px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--mut);font-weight:600;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.form label{display:grid;gap:4px;color:var(--mut);font-size:12px}
+.pill{padding:2px 8px;border-radius:10px;font-size:12px}.pending{background:#3a2f10;color:var(--warn)}.approved,.paid{background:#12301f;color:var(--ok)}.rejected{background:#3a1517;color:var(--bad)}
+.pos{color:var(--ok)}.neg{color:var(--bad)}.mut{color:var(--mut)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#222734;border:1px solid var(--line);padding:10px 16px;border-radius:10px;display:none;z-index:9}
+h2{margin:0 0 10px;font-size:15px}
+</style></head><body>
+<div id="app"></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token=null;try{token=localStorage.getItem('adm')}catch(e){}
+let tab='dash',cache={};
+const money=n=>(Math.round(Number(n||0)*100)/100).toLocaleString('en-US');
+const when=t=>t?new Date(t).toLocaleString('en-GB',{hour12:false}):'';
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3000)}
+async function api(path,method='GET',body){
+  const r=await fetch('/api/admin'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401&&path!=='/login'){logout();throw new Error('Session expired')}
+  if(!r.ok)throw new Error(j.error||'Error');return j}
+function logout(){token=null;try{localStorage.removeItem('adm')}catch(e){}renderLogin()}
+function renderLogin(){
+  $('#app').innerHTML=`<div class="login"><h2>Ludo Admin</h2><input id="u" placeholder="Username" autocomplete="username"><input id="p" type="password" placeholder="Password" autocomplete="current-password"><button id="go">লগইন</button></div>`;
+  const go=async()=>{try{const j=await api('/login','POST',{username:$('#u').value,password:$('#p').value});token=j.token;try{localStorage.setItem('adm',token)}catch(e){}renderShell()}catch(e){toast(e.message)}};
+  $('#go').onclick=go;$('#p').onkeydown=e=>{if(e.key==='Enter')go()}}
+const TABS=[['dash','ড্যাশবোর্ড'],['dep','ডিপোজিট'],['wd','উইথড্র'],['users','ইউজার'],['tiers','গেম টাইপ'],['set','সেটিংস'],['tx','লেনদেন'],['match','ম্যাচ']];
+function renderShell(){
+  $('#app').innerHTML=`<header><h1>🎲 Ludo Admin</h1><nav>${TABS.map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}<span class="badge" id="b-${k}" style="display:none"></span></button>`).join('')}</nav><button class="ghost sm" id="lo">লগআউট</button></header><main id="main"></main>`;
+  document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;renderShell()});
+  $('#lo').onclick=logout;show();badges()}
+async function badges(){try{const s=await api('/stats');const set=(id,n)=>{const e=$('#b-'+id);if(e){e.textContent=n;e.style.display=n?'inline':'none'}};set('dep',s.depositsPending);set('wd',s.withdrawPending)}catch(e){}}
+setInterval(()=>{if(token)badges()},30000);
+async function show(){const m=$('#main');m.innerHTML='<p class="mut">লোড হচ্ছে…</p>';try{await VIEWS[tab](m)}catch(e){m.innerHTML=`<p class="neg">${esc(e.message)}</p>`}}
+const VIEWS={
+async dash(m){const s=await api('/stats');
+ const c=(l,v)=>`<div class="card"><span>${l}</span><b>${v}</b></div>`;
+ m.innerHTML=`<div class="cards">${c('মোট ইউজার',s.users)}${c('ব্লকড',s.banned)}${c('ইউজারদের মোট ব্যালেন্স','৳'+money(s.balances))}${c('অ্যাকটিভ রুম',s.activeRooms)}</div>
+ <div class="cards">${c('আজকের কমিশন (আয়)','৳'+money(s.commissionToday))}${c('মোট কমিশন (আয়)','৳'+money(s.commissionTotal))}${c('আজকের ম্যাচ',s.matchesToday)}${c('মোট ম্যাচ',s.matches)}</div>
+ <div class="cards">${c('অ্যাপ্রুভড ডিপোজিট','৳'+money(s.depositsApproved))}${c('পেন্ডিং ডিপোজিট',s.depositsPending+' টি · ৳'+money(s.depositsPendingAmount))}${c('পেইড উইথড্র','৳'+money(s.withdrawPaid))}${c('পেন্ডিং উইথড্র',s.withdrawPending+' টি · ৳'+money(s.withdrawPendingAmount))}</div>`},
+async dep(m){await listPay(m,'deposits',['id','user','মাধ্যম','সেন্ডার নম্বর','TrxID','পরিমাণ','সময়','স্ট্যাটাস',''],r=>[r.id,r.username,r.method,r.sender,r.trx_id,'৳'+money(r.amount),when(r.created_at),pill(r.status),r.status==='pending'?H(`<button class="sm ok" data-a="approve" data-id="${r.id}">Approve</button> <button class="sm bad" data-a="reject" data-id="${r.id}">Reject</button>`):(r.admin_note||'')])},
+async wd(m){await listPay(m,'withdrawals',['id','user','মাধ্যম','নম্বর','পরিমাণ','সময়','স্ট্যাটাস',''],r=>[r.id,r.username,r.method,r.number,'৳'+money(r.amount),when(r.created_at),pill(r.status),r.status==='pending'?H(`<button class="sm ok" data-a="paid" data-id="${r.id}">Paid</button> <button class="sm bad" data-a="reject" data-id="${r.id}">Reject (রিফান্ড)</button>`):(r.admin_note||'')])},
+async users(m){
+ m.innerHTML=`<div class="row"><input id="q" placeholder="ইউজারনেম খুঁজুন"><button id="s">খুঁজুন</button></div><div class="box tw" id="ul"></div>`;
+ const load=async()=>{const rows=await api('/users?q='+encodeURIComponent($('#q').value));
+  $('#ul').innerHTML=tbl(['id','ইউজার','ব্যালেন্স','ডিপোজিট','উইথড্র','রেফার','রেফার কোড','জয়েন',''],rows.map(u=>[u.id,esc(u.username)+(u.banned?' <span class="pill rejected">blocked</span>':''),'৳'+money(u.coins),'৳'+money(u.deposited),'৳'+money(u.withdrawn),u.referrals,esc(u.referral_code),when(u.created_at),`<button class="sm ghost" data-a="adj" data-id="${u.id}" data-n="${esc(u.username)}">ব্যালেন্স +/−</button> <button class="sm ${u.banned?'ok':'bad'}" data-a="ban" data-id="${u.id}" data-b="${u.banned?0:1}">${u.banned?'Unblock':'Block'}</button>`]))};
+ $('#s').onclick=load;$('#q').onkeydown=e=>{if(e.key==='Enter')load()};await load();
+ $('#ul').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
+  try{if(b.dataset.a==='ban'){await api(`/users/${b.dataset.id}/ban`,'POST',{banned:b.dataset.b==='1'});toast('হয়েছে');load()}
+  if(b.dataset.a==='adj'){const a=prompt(`${b.dataset.n} এর ব্যালেন্সে কত যোগ/বিয়োগ? (বিয়োগ হলে -50)`);if(!a)return;const n=prompt('কারণ (বাধ্যতামূলক)');if(!n)return;const j=await api(`/users/${b.dataset.id}/adjust`,'POST',{amount:a,note:n});toast('নতুন ব্যালেন্স ৳'+money(j.balance));load()}}catch(er){toast(er.message)}}},
+async tiers(m){const rows=await api('/tiers');
+ const line=t=>`<tr data-id="${t.id||''}"><td><input class="n" value="${esc(t.name)}" style="width:120px"></td><td><input class="f" type="number" min="0" step="0.01" value="${t.fee}" style="width:90px"></td><td><select class="ct"><option value="percent" ${t.commission_type==='percent'?'selected':''}>% (শতাংশ)</option><option value="fixed" ${t.commission_type==='fixed'?'selected':''}>ফিক্সড ৳</option></select></td><td><input class="cv" type="number" min="0" step="0.01" value="${t.commission_value}" style="width:90px"></td><td><input class="so" type="number" value="${t.sort}" style="width:60px"></td><td><input class="ac" type="checkbox" ${t.active?'checked':''}></td><td>${t.id?`<button class="sm ok" data-a="save">Save</button> <button class="sm bad" data-a="del">Delete</button>`:`<button class="sm" data-a="add">+ যোগ করুন</button>`}</td></tr>`;
+ m.innerHTML=`<div class="box tw"><h2>গেম টাইপ (এন্ট্রি ফি ও কমিশন)</h2><p class="mut">কমিশন প্রতিটি প্লেয়ারের এন্ট্রি ফি থেকে কাটা হয়। বিজয়ী পায়: (সব প্লেয়ারের ফি) − (মোট কমিশন)। চালু ম্যাচে পরিবর্তন প্রভাব ফেলে না।</p><table><thead><tr><th>নাম</th><th>এন্ট্রি ফি ৳</th><th>কমিশন ধরন</th><th>কমিশন মান</th><th>ক্রম</th><th>চালু</th><th></th></tr></thead><tbody id="tb">${rows.map(line).join('')}${line({name:'',fee:20,commission_type:'percent',commission_value:2,sort:rows.length+1,active:1})}</tbody></table></div>`;
+ $('#tb').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const tr=b.closest('tr'),id=tr.dataset.id;
+  const body={name:tr.querySelector('.n').value,fee:tr.querySelector('.f').value,commission_type:tr.querySelector('.ct').value,commission_value:tr.querySelector('.cv').value,sort:tr.querySelector('.so').value,active:tr.querySelector('.ac').checked};
+  try{if(b.dataset.a==='add')await api('/tiers','POST',body);if(b.dataset.a==='save')await api('/tiers/'+id,'PUT',body);
+   if(b.dataset.a==='del'){if(!confirm('মুছে ফেলবেন?'))return;await api('/tiers/'+id,'DELETE')}toast('হয়েছে');show()}catch(er){toast(er.message)}}},
+async set(m){const s=await api('/settings');
+ const acc=(a={})=>`<div class="row pa"><input class="m" placeholder="bKash" value="${esc(a.method)}" style="width:100px"><input class="nu" placeholder="01XXXXXXXXX" value="${esc(a.number)}" style="width:150px"><input class="no" placeholder="Personal / Send Money" value="${esc(a.note)}"><button class="sm bad" data-a="rm">✕</button></div>`;
+ m.innerHTML=`<div class="box"><h2>বোনাস ও রেফার</h2><div class="form">
+ <label>সাইন-আপ বোনাস ৳<input id="signup_bonus" type="number" min="0" step="0.01" value="${s.signup_bonus}"></label>
+ <label>রেফার কমিশন ৳ (রেফারার পাবে)<input id="referral_bonus" type="number" min="0" step="0.01" value="${s.referral_bonus}"></label>
+ <label>রেফার কমিশন কখন দেওয়া হবে<select id="referral_on"><option value="first_deposit" ${s.referral_on==='first_deposit'?'selected':''}>রেফার করা ইউজারের প্রথম ডিপোজিটে (নিরাপদ)</option><option value="signup" ${s.referral_on==='signup'?'selected':''}>সাইন-আপ করলেই</option></select></label></div></div>
+ <div class="box"><h2>ডিপোজিট / উইথড্র লিমিট</h2><div class="form">
+ <label>সর্বনিম্ন ডিপোজিট ৳<input id="min_deposit" type="number" value="${s.min_deposit}"></label><label>সর্বোচ্চ ডিপোজিট ৳<input id="max_deposit" type="number" value="${s.max_deposit}"></label>
+ <label>সর্বনিম্ন উইথড্র ৳<input id="min_withdraw" type="number" value="${s.min_withdraw}"></label><label>সর্বোচ্চ উইথড্র ৳<input id="max_withdraw" type="number" value="${s.max_withdraw}"></label>
+ <label>উইথড্রের আগে অন্তত ১টি ডিপোজিট লাগবে<select id="wrd"><option value="1" ${s.withdraw_requires_deposit?'selected':''}>হ্যাঁ (বোনাস ফার্মিং ঠেকায়)</option><option value="0" ${!s.withdraw_requires_deposit?'selected':''}>না</option></select></label>
+ <label>উইথড্র মাধ্যম (কমা দিয়ে)<input id="wm" value="${esc((s.withdraw_methods||[]).join(', '))}"></label></div></div>
+ <div class="box"><h2>আপনার পেমেন্ট নম্বর (প্লেয়াররা এখানে টাকা পাঠাবে)</h2><div id="pa">${(s.pay_accounts||[]).map(acc).join('')}</div><button class="ghost sm" id="addpa">+ নম্বর যোগ করুন</button></div>
+ <div class="box"><h2>অ্যাপের নোটিশ</h2><input id="notice" style="width:100%" value="${esc(s.notice)}" placeholder="যেমন: ডিপোজিট অ্যাপ্রুভ হতে ১০-৩০ মিনিট লাগে"></div>
+ <button id="save">সেভ করুন</button>`;
+ $('#addpa').onclick=()=>$('#pa').insertAdjacentHTML('beforeend',acc());
+ $('#pa').onclick=e=>{if(e.target.dataset.a==='rm')e.target.closest('.pa').remove()};
+ $('#save').onclick=async()=>{try{await api('/settings','PUT',{signup_bonus:$('#signup_bonus').value,referral_bonus:$('#referral_bonus').value,referral_on:$('#referral_on').value,min_deposit:$('#min_deposit').value,max_deposit:$('#max_deposit').value,min_withdraw:$('#min_withdraw').value,max_withdraw:$('#max_withdraw').value,withdraw_requires_deposit:$('#wrd').value==='1',withdraw_methods:$('#wm').value.split(',').map(x=>x.trim()).filter(Boolean),notice:$('#notice').value,pay_accounts:[...document.querySelectorAll('.pa')].map(r=>({method:r.querySelector('.m').value,number:r.querySelector('.nu').value,note:r.querySelector('.no').value}))});toast('সেভ হয়েছে ✔')}catch(er){toast(er.message)}}},
+async tx(m){m.innerHTML=`<div class="row"><input id="tu" placeholder="ইউজারনেম"><select id="tt"><option value="">সব ধরন</option>${['deposit','withdraw','withdraw_refund','entry','refund','win','gift','signup_bonus','referral_bonus','admin_adjust'].map(t=>`<option>${t}</option>`).join('')}</select><button id="tg">দেখুন</button></div><div class="box tw" id="tl"></div>`;
+ const load=async()=>{const r=await api(`/transactions?user=${encodeURIComponent($('#tu').value)}&type=${$('#tt').value}`);$('#tl').innerHTML=tbl(['id','ইউজার','ধরন','পরিমাণ','ব্যালেন্স','নোট','সময়'],r.map(x=>[x.id,esc(x.username),esc(x.type),`<span class="${x.amount>=0?'pos':'neg'}">${x.amount>=0?'+':''}${money(x.amount)}</span>`,money(x.balance_after),esc(x.note),when(x.created_at)]))};
+ $('#tg').onclick=load;await load()},
+async match(m){const r=await api('/matches');m.innerHTML=`<div class="box tw">${tbl(['id','রুম','টাইপ','প্লেয়ার','পট','কমিশন (আয়)','বিজয়ীর প্রাইজ','বিজয়ী','সময়'],r.map(x=>[x.id,esc(x.room_code),esc(x.tier_name),x.players,'৳'+money(x.pot),'৳'+money(x.commission),'৳'+money(x.prize),esc(x.winner_name),when(x.created_at)]))}</div>`}
+};
+class Html{constructor(s){this.s=s}}const H=s=>new Html(s);
+const pill=s=>H(`<span class="pill ${esc(s)}">${esc(s)}</span>`);
+function tbl(head,rows){return `<table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${head.length}" class="mut">কিছু নেই</td></tr>`}</tbody></table>`}
+async function listPay(m,kind,head,mk){
+ m.innerHTML=`<div class="row"><select id="st"><option value="pending">পেন্ডিং</option><option value="">সব</option><option value="approved">${kind==='deposits'?'approved':'paid'}</option><option value="rejected">rejected</option></select></div><div class="box tw" id="pl"></div>`;
+ const load=async()=>{const rows=await api(`/${kind}?status=${$('#st').value==='approved'&&kind==='withdrawals'?'paid':$('#st').value}`);
+  $('#pl').innerHTML=`<table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${mk(r).map((c,i)=>`<td>${c instanceof Html?c.s:esc(c)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${head.length}" class="mut">কিছু নেই</td></tr>`}</tbody></table>`};
+ $('#st').onchange=load;await load();
+ $('#pl').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.a,id=b.dataset.id;
+  let note='';if(a==='reject'){note=prompt('কারণ (ইউজার দেখবে)')||''}if(a==='paid'){note=prompt('পেমেন্ট TrxID / নোট (ঐচ্ছিক)')||''}
+  if(a==='approve'&&!confirm('টাকা পেয়েছেন তো? অ্যাপ্রুভ করলে ইউজারের ব্যালেন্সে যোগ হবে।'))return;
+  b.disabled=true;try{await api(`/${kind}/${id}/${a}`,'POST',{note});toast('হয়েছে ✔');load();badges()}catch(er){toast(er.message);b.disabled=false}}}
+token?renderShell():renderLogin();
+</script></body></html>

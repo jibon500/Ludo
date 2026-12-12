@@ -1,0 +1,52 @@
+LUDO SERVER v2 - PATCHED AUTOMATIC MATCHMAKING + WALLET API NOTES
+
+WHAT THIS PACKAGE CONTAINS
+- Existing API, database, admin panel and environment-variable setup preserved.
+- Automatic Socket.IO matchmaking events added to server.js:
+    matchmaking_join  { tierId }, callback -> { ok, status: 'searching', tierId, tierName, fee }
+    matchmaking_cancel {}, callback -> { ok, cancelled, status: 'cancelled' }
+    matchmaking_status event -> searching / still_searching / cancelled / disconnected
+    match_found event -> { code, tierId, tierName, fee, players }
+    game_started event -> { code, state }
+    matchmaking_error event -> { error }
+- Matchmaking pairs real authenticated users from the same active tier. It never invents opponents.
+- Default minimum real players to start: 2. Default queue status notification delay: 20 seconds.
+  Optional environment overrides: MATCH_MIN_PLAYERS=2 (allowed 2-4), MATCH_WAIT_MS=20000 (5000-60000).
+- Existing manual room Socket.IO events remain for backward compatibility, but the client should use
+  matchmaking_join/matchmaking_cancel and must not expose manual room controls to normal users.
+- Wallet routes remain GET /api/wallet, POST /api/deposit, POST /api/withdraw, GET /api/history.
+  Deposit body: { method, senderNumber, trxId, amount }; withdrawal body: { method, number, amount }.
+- Existing .env is not included and must not be overwritten. Existing database tables/users/balances are preserved.
+
+DEPLOYMENT
+1. Back up the current server directory and database first.
+2. Stop the server process in aaPanel.
+3. Upload/extract this package into the existing server directory, overwriting the matching source files.
+   Keep the existing .env and database. Do not import a fresh database or delete existing tables.
+4. Run npm install only if dependencies are missing/changed; this patch adds no new dependency.
+5. Start the server and inspect the aaPanel logs for startup/database errors.
+6. Update the React client to emit matchmaking_join with the active tier id and listen for match_found,
+   game_started, matchmaking_status, and matchmaking_error. Cancel with matchmaking_cancel.
+7. Test with at least two separate authenticated user accounts and verify their balances/holds before
+   enabling real-money play.
+
+IMPORTANT LIMITATIONS / VERIFICATION
+- Matchmaking state is in process memory. Run one server instance only unless a shared queue/lock is added
+  (for multi-instance deployment use Redis or a database-backed distributed queue).
+- The current tier schema has no required-player-count field, so MATCH_MIN_PLAYERS controls the minimum.
+  The default starts with two real players; up to four currently queued users can be allocated together.
+- This is a source-level patch and has not been tested against the production database or live accounts here.
+  Test in staging first. The server's existing game engine and settlement behavior are otherwise retained.
+- Voice requires client-side WebRTC media handling and a signaling implementation; this server package alone
+  does not make microphone audio work automatically.
+
+WALLET API COMPATIBILITY FIX (added in this update)
+- Deposit accepts both POST /api/deposit and POST /api/wallet/deposit.
+- Withdrawal accepts both POST /api/withdraw and POST /api/wallet/withdraw.
+- History accepts both GET /api/history and GET /api/wallet/history.
+- Deposit body supports method, senderNumber, trxId, amount; compatibility aliases are also accepted for paymentMethod, sender_number/fromNumber, transactionId/reference/trx_id.
+- Withdrawal body supports method, number, amount; compatibility aliases paymentMethod, phone, accountNumber are also accepted.
+- Payment method matching is case-insensitive but must still match a method configured by the administrator.
+- Requests still require a valid Bearer JWT. Deposits remain pending until admin approval; withdrawals are deducted/reserved according to existing backend logic and remain pending for admin processing. No payment is marked successful automatically.
+
+IMPORTANT: Keep your current .env and database. Back up the existing server folder before deployment. Run node --check on JS files and test authenticated deposit/withdraw requests on staging before production use.

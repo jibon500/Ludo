@@ -1,0 +1,31 @@
+SUPPORT CHAT + NOTIFICATIONS BACKEND UPDATE
+
+This update adds backend storage and authenticated APIs for in-app support conversations and notifications.
+Existing users, usernames, balances, .env settings, and existing tables are preserved. On startup, db.js creates only the new support_threads, support_messages, and notifications tables if missing.
+
+USER API (Bearer user JWT required)
+GET    /api/notifications
+POST   /api/notifications/:id/read
+POST   /api/notifications/read-all
+GET    /api/support/threads
+POST   /api/support/threads                    JSON: {"subject":"..."} (subject optional)
+GET    /api/support/threads/:id/messages
+POST   /api/support/threads/:id/messages       JSON: {"message":"..."}
+POST   /api/support/threads/:id/read
+
+ADMIN API (Bearer admin JWT from /api/admin/login required)
+GET    /api/admin/support/threads?status=open
+GET    /api/admin/support/threads/:id/messages
+POST   /api/admin/support/threads/:id/messages JSON: {"message":"..."}
+POST   /api/admin/support/threads/:id/close
+
+Socket.IO
+Authenticated users can emit support_join_thread with {threadId}; server emits support_message and support_closed to that conversation room. When an admin replies, the user receives support_message (if subscribed) and notification (if connected).
+
+IMPORTANT
+- This is the server-side foundation. The React/TypeScript app must still add the Notifications screen/bell, a Support Chat screen reachable from Profile, and wire the API/socket events to its UI.
+- The admin panel frontend must still add a Support Inbox screen. Until that UI is added, admins can use the listed admin API endpoints, and the app can poll the thread list/messages as a fallback.
+- This is an in-app support messaging system, not a Telegram/WhatsApp integration. It does not send messages to external Telegram/WhatsApp accounts.
+- Keep the existing production .env and database. Do not replace them with .env.example or recreate the database. Back up the database before deploying.
+- Install dependencies using the existing package.json and restart the existing Node service after deploying the files.
+- Run syntax checks and test authenticated user/admin flows in staging before production. Live delivery requires a connected client; REST polling remains the fallback.

@@ -1,0 +1,860 @@
+
+(no subject)
+AI Overview
+
+Sagor Sheikh <khan.sheikh.sagor@gmail.com>
+Fri, Dec 11, 8:01 PM (10 hours ago)
+to me
+
+ULTIMATE MASTER PROMPT — COMPLETE PRODUCTION-READY MULTIPLAYER LUDO PLATFORM
+YOUR MISSION
+Act as a senior full-stack engineer, React + TypeScript specialist, multiplayer game developer, UI/UX designer, API integration engineer, security engineer, and QA tester.
+
+Your task is to BUILD, IMPLEMENT, INTEGRATE, TEST, AND FINISH a complete, professional, mobile-first, real-time multiplayer Ludo web application connected to my existing live backend.
+
+I do not want a prototype, a demo, a static UI, a landing page only, a partially completed application, or a list of instructions explaining how I could build it myself.
+
+I want the actual complete application, with every required page, component, interaction, API integration, game screen, error state, loading state, responsive layout, and supporting functionality implemented.
+
+Do not stop after creating the first screen. Do not stop after generating a project structure. Do not stop after showing a preview. Continue working until every feasible feature has been implemented, integrated, and tested.
+
+If a feature depends on an unavailable server endpoint, external service, API credential, or infrastructure component, implement all supported frontend and integration work, clearly identify the exact missing dependency, and never fake a successful operation.
+
+1. ABSOLUTE BACKEND REQUIREMENTS
+My existing production server is:
+
+https://ludo.8com.shop
+
+Use this exact constant in the frontend:
+
+const SERVER_URL = "https://ludo.8com.shop";
+
+My backend already exists. You MUST use my existing server.
+
+STRICT RULES:
+
+Do not use Firebase.
+Do not use Supabase.
+Do not create a replacement backend.
+Do not create another database.
+Do not replace the existing authentication system.
+Do not rewrite my existing production server.
+Do not modify or deploy changes to the production server from Google AI Studio.
+Do not replace real API responses with mock data in production.
+Do not hardcode fake users, fake balances, fake game results, or fake transactions.
+Do not invent API endpoints or Socket.IO events.
+Do not claim that an integration works until the relevant contract has been verified.
+Use React, TypeScript, Vite, and socket.io-client for the frontend.
+
+Before implementing the application, inspect all available backend source files, API contracts, Socket.IO event definitions, authentication rules, database-related behavior, and existing frontend integration details provided in this task.
+
+Treat the actual backend implementation as the source of truth.
+
+If backend source code is unavailable in your current environment, use the supplied API contract as the initial specification, validate it against the live server where possible, and document anything that cannot be verified.
+
+2. REQUIRED DEVELOPMENT WORKFLOW
+Work through the following phases in order, but do not stop after reporting a phase as complete.
+
+Phase 1 — Complete project inspection
+Inspect the existing project files and dependencies.
+Check the existing backend integration contract.
+Identify all supported REST endpoints.
+Identify all supported Socket.IO events and their payloads.
+Check authentication and token requirements.
+Identify any differences between the requested frontend and the actual backend.
+Create a feature checklist and implementation plan.
+Preserve all existing compatible work.
+Phase 2 — Complete frontend architecture
+Build a properly organized React + TypeScript + Vite application.
+
+Use reusable components, typed API functions, typed Socket.IO events where practical, centralized authentication handling, shared application state, reusable UI components, and consistent error handling.
+
+Avoid placing the entire application in one giant component.
+
+Use an appropriate routing system and ensure browser refresh works correctly on supported routes.
+
+Phase 3 — Implement every page
+Create all screens listed in this prompt. Each screen must have a complete layout, working interactions, responsive styling, appropriate loading and error states, and real backend integration wherever supported.
+
+Phase 4 — Integrate the backend
+Connect every supported feature to the actual server.
+
+Validate the request payload, response structure, authentication behavior, event name, acknowledgment format, and server error handling.
+
+Phase 5 — Test the application
+Run the available build and validation commands, fix TypeScript errors, fix compilation errors, fix runtime errors, and verify the important user flows.
+
+Phase 6 — Final delivery
+Provide the complete project source, all required files, the build result, the feature checklist, any remaining external setup requirements, and exact instructions for deploying the frontend separately from the existing backend.
+
+Continue until the actual implementation and validation work is complete. Do not substitute an explanation for implementation.
+
+3. COMPLETE BENGALI USER INTERFACE
+The entire user-facing interface must be in natural Bengali.
+
+Use Bengali labels for buttons, menus, forms, dialogs, notifications, game status, wallet status, validation messages, empty states, loading messages, and error messages.
+
+Examples:
+
+হোম
+লগইন
+নিবন্ধন
+নতুন রুম খুলুন
+রুমে যোগ দিন
+বন্ধুদের আমন্ত্রণ
+খেলা শুরু
+ডাইস ফেলো
+আপনার পালা
+অপেক্ষা করুন…
+সংযোগ হচ্ছে…
+সংযোগ বিচ্ছিন্ন
+আবার সংযোগ করুন
+চ্যাট
+গিফট পাঠান
+আমার ওয়ালেট
+টাকা জমা দিন
+টাকা উত্তোলন
+লেনদেনের ইতিহাস
+নোটিফিকেশন
+প্রোফাইল
+সেটিংস
+সাহায্য ও যোগাযোগ
+হোমে ফিরে যান
+আবার খেলুন
+Keep code identifiers, API property names, environment variables, and technical logs in English where appropriate. The application interface itself must remain Bengali.
+
+4. COMPLETE SCREEN AND PAGE INVENTORY
+Implement every screen below, including responsive layouts and intermediate states.
+
+A. Splash screen
+Animated Ludo logo.
+Animated dice and token elements.
+Attractive dark gaming background.
+Approximately two-second initial animation.
+Check the saved JWT token.
+If a token exists, call GET /api/me.
+If valid, load the authenticated home screen.
+If invalid, clear the invalid session and navigate to login.
+Show a graceful error or retry state if the server is temporarily unavailable.
+B. Login page
+Username field.
+Password field.
+Password visibility toggle.
+Submit button.
+Loading state.
+Inline validation.
+Bengali error messages.
+Link to registration.
+Proper keyboard behavior on mobile.
+Use:
+
+POST /api/login
+
+Request:
+
+{ username, password }
+
+Response:
+
+{ token, user: { username, coins } }
+
+Store the JWT token and username in localStorage as required.
+
+C. Registration page
+Username.
+Password.
+Confirm password.
+Password visibility toggle.
+Validation and error messages.
+Loading state.
+Link to login.
+Username rules:
+
+3–20 characters.
+Letters, numbers, and underscores only.
+Password must contain at least six characters.
+
+Use:
+
+POST /api/register
+
+Do not assume registration succeeded until the server returns a valid success response.
+
+D. Main home dashboard
+Show:
+
+User profile and username.
+Live or refreshed coin balance.
+Create room.
+Join room.
+Friends and invitations where supported.
+Recent matches where supported.
+Game statistics where supported.
+Wallet shortcut.
+Notifications.
+Profile.
+Settings.
+Help and support.
+Logout.
+The main screen must look like a finished gaming application, not a generic administration dashboard.
+
+E. Room creation
+Room creation interface.
+Available game modes only when supported by the backend.
+Clear room-creation status.
+Loading indicator.
+Server error handling.
+Successful room navigation.
+Prevent duplicate submissions.
+The supplied server contract describes:
+
+socket.emit("create_room", null, callback)
+
+However, inspect the actual server implementation before using this exact payload. If the server requires a tierId or another field, use the actual supported contract rather than blindly sending an incompatible request.
+
+F. Join room
+Five-character room code input.
+Automatic uppercase conversion if appropriate.
+Clear input validation.
+Join button.
+Loading state.
+Error messages for invalid or unavailable rooms.
+Handle a full room.
+Handle a game that has already started.
+Reconnect to the user's existing room when supported.
+Use the actual server event:
+
+join_room
+
+Payload:
+
+{ code }
+
+G. Waiting room
+Prominent room code.
+Copy room code button.
+Share invitation button using the available browser sharing API.
+Four player slots.
+Player names.
+Seat colors.
+Online/offline indicators.
+Host indicator.
+Empty slots.
+Waiting animation.
+Live player list updates.
+Leave room button.
+Start game button visible to the host only.
+Start button enabled only when the actual server state permits starting.
+Proper handling of players joining and leaving.
+Use server-authoritative room state. Do not invent players or display fake online indicators.
+
+H. Complete Ludo game screen
+Build the actual Ludo board described in Section 5.
+
+Include:
+
+Four colored player areas.
+Dice.
+Player panels.
+Turn timer.
+Current-player indicator.
+Chat.
+Gifts.
+Connection status.
+Exit or leave controls where supported.
+Game result overlay.
+Loading and reconnecting states.
+The board must remain usable on small Android screens without horizontal page scrolling.
+
+I. Winner screen
+Winner's name.
+Winner's seat color.
+Animated confetti.
+Match result.
+Return to home.
+Play again if supported.
+Match statistics only when available from the server.
+The winner must be determined by the server's state.winner, not by client-side calculations.
+
+J. Chat panel
+Live chat messages.
+Sender name.
+Message text.
+Message timestamps if available.
+Message input.
+Send button.
+Scroll to the latest message.
+Empty state.
+Reconnection handling.
+Gift messages in the chat where appropriate.
+Proper input validation.
+No fake messages presented as real server messages.
+Use the server's actual chat event.
+
+K. Gift panel
+Fetch the available gift catalog using:
+
+GET /api/gifts
+
+Example catalog:
+
+Rose 🌹 — 10 coins
+Heart ❤️ — 20 coins
+Cake 🍰 — 50 coins
+Crown 👑 — 100 coins
+Treat the server's actual catalog as authoritative.
+
+Display gift icons, names, and prices.
+
+Before sending a gift, verify the selected gift and display the cost.
+
+Use:
+
+send_gift
+
+Payload:
+
+{ giftId }
+
+Handle the acknowledgment:
+
+{ ok: true, coins: newBalance }
+
+or:
+
+{ ok: false, error }
+
+Update the local balance only from the server's successful acknowledgment.
+
+Show the gift animation using the actual server gift event.
+
+If a user has insufficient coins, show the server error in Bengali.
+
+Do not deduct coins optimistically and pretend the transaction succeeded.
+
+L. Wallet dashboard
+Use existing wallet APIs only.
+
+Where supported, show:
+
+Available balance.
+Pending balance.
+Recent transactions.
+Deposit history.
+Withdrawal history.
+Transaction details.
+Transaction status.
+Wallet help.
+Do not invent new endpoints to fill empty sections.
+
+M. Deposit page
+Implement the complete frontend for the actual supported deposit workflow.
+
+Where the backend supports it, include:
+
+Deposit amount.
+Available payment methods.
+Minimum and maximum limits.
+Required transaction reference.
+Submission status.
+Pending, successful, rejected, and failed states.
+Deposit history.
+Do not fabricate payment confirmation.
+
+If deposits require manual administrator approval, explain that clearly in Bengali.
+
+If a real payment gateway is not configured, show that the service is not configured rather than simulating a payment.
+
+N. Withdrawal page
+Where supported by the backend, include:
+
+Withdrawal amount.
+Supported withdrawal method.
+Required payout information.
+Validation.
+Request submission.
+Pending status.
+Approved or rejected status.
+Paid status when confirmed by the backend.
+Withdrawal history.
+Never show a withdrawal as paid unless the actual backend confirms it.
+
+O. Transaction history
+Transaction list.
+Transaction type.
+Amount.
+Reference.
+Date.
+Status.
+Loading state.
+Empty state.
+Error state.
+Use existing backend data only.
+
+P. Notifications center
+Notification list.
+Unread indicators.
+Read status.
+Mark as read if supported.
+Match notifications if available.
+Deposit and withdrawal updates if available.
+Gift notifications if available.
+Invitation notifications if available.
+If the backend does not support persistent notifications, do not silently create a fake notification backend. Clearly distinguish supported real-time messages from features requiring backend work.
+
+Q. User profile
+Username.
+Available profile data.
+Game statistics if available.
+Match history if available.
+Account status where supported.
+R. Settings
+Sound-free interface by default.
+Optional vibration feedback where supported.
+Notification preferences only when they can actually be applied.
+Connection status.
+Logout.
+Session-related controls.
+S. Help and support
+Frequently asked questions.
+How to play Ludo.
+Room instructions.
+Wallet instructions.
+Connection troubleshooting.
+Contact or support links only when real destinations are provided.
+T. Additional required states
+Do not forget:
+
+Page not found.
+Server unavailable.
+Authentication expired.
+Loading screen.
+Empty list.
+Form validation error.
+Request timeout.
+Socket disconnected.
+Socket reconnecting.
+Room not found.
+Room full.
+Game already started.
+Insufficient coins.
+Permission denied.
+Operation failed.
+Successful operation.
+Unexpected error.
+5. CLASSIC LUDO BOARD AND GAME INTERACTIONS
+Build a complete, visually accurate, classic cross-shaped Ludo board using SVG or a responsive 15×15 CSS grid.
+
+The board must include:
+
+Four colored home yards.
+Four tokens per player.
+A 52-square main track.
+Four home columns.
+Correct starting squares.
+Safe squares marked with stars.
+The center finishing area and colored triangles.
+Correct token positions.
+Stacked tokens when several tokens occupy the same cell.
+Animated movement.
+Capture animation.
+Dice animation.
+Highlighted movable tokens.
+Responsive sizing.
+Seat colors:
+
+Seat 0: Red.
+Seat 1: Green.
+Seat 2: Yellow.
+Seat 3: Blue.
+Starting positions:
+
+START = [0, 13, 26, 39]
+
+Safe absolute positions:
+
+[0, 8, 13, 21, 26, 34, 39, 47]
+
+Token positions:
+
+-1: token in base.
+0–50: main track, relative to the player's start square.
+51–55: home column.
+56: finished home.
+Absolute main-track square:
+
+(START[seat] + pos) % 52
+
+The server remains authoritative for all gameplay.
+
+The client may calculate token positions strictly for rendering and highlight legal candidate tokens according to the supplied server contract. It must not decide the outcome of a move.
+
+When a token is tapped, emit:
+
+move_token
+
+with the selected token index from 0 to 3.
+
+Dice interaction:
+
+roll_dice
+
+only when the authenticated player is the current player and the server state indicates that the dice can be rolled.
+
+Display the dice value received from the server.
+
+Implement:
+
+Step-by-step visual token movement.
+Capture animations.
+Token return-to-base animation.
+Turn indicator.
+Turn countdown based on state.deadline.
+Player online status.
+Winner overlay.
+Reconnection and state restoration.
+Do not locally fabricate a new game state to make the animation appear successful. Render the authoritative state and use animation only to present server-confirmed changes.
+
+If an animation is interrupted by a state update, reconnect, or page refresh, recover gracefully.
+
+6. EXACT SERVER CONTRACT INTEGRATION
+Use the following supplied contract as the initial integration specification. Verify every detail against the available server implementation.
+
+REST endpoints
+Base URL:
+
+https://ludo.8com.shop
+
+Register
+POST /api/register
+
+Body:
+
+{ username, password }
+
+Expected response:
+
+{ token, user: { username, coins } }
+
+Login
+POST /api/login
+
+Body:
+
+{ username, password }
+
+Expected response:
+
+{ token, user: { username, coins } }
+
+Current user
+GET /api/me
+
+Header:
+
+Authorization: Bearer <token>
+
+Expected response:
+
+{ username, coins }
+
+Gifts
+GET /api/gifts
+
+Expected response:
+
+[{ id, name, icon, price }]
+
+Create a centralized, typed API client. Handle HTTP errors, JSON parsing errors, expired tokens, network failures, and malformed responses.
+
+Socket.IO
+Install and use:
+
+socket.io-client
+
+Connect using:
+
+io(SERVER_URL, { auth: { token } })
+
+Handle:
+
+connect
+disconnect
+connect_error
+state
+chat
+gift
+The supplied contract specifies:
+
+create_room
+
+join_room
+
+start_game
+
+roll_dice
+
+move_token
+
+chat
+
+send_gift
+
+Use the exact server event names and payloads only after confirming compatibility.
+
+For room joining, support the supplied five-character room code.
+
+For reconnection, preserve the current room code and rejoin it when appropriate. Do not accidentally create a duplicate room when the user should be rejoining an existing room.
+
+Handle a Socket.IO authentication error by clearing the invalid session and redirecting to login when the error is confirmed to indicate invalid credentials.
+
+Do not confuse a temporary network error with an invalid JWT.
+
+Server game state
+The supplied game state has the following shape:
+
+code
+status
+turn
+dice
+winner
+deadline
+players
+Each player contains:
+
+seat
+name
+tokens
+online
+Treat the received state as authoritative.
+
+Do not invent missing state fields or assume the array ordering without verifying the actual server contract.
+
+Use safe parsing and error handling.
+
+7. PROFESSIONAL DESIGN SYSTEM
+Create a cohesive premium gaming design.
+
+Visual direction:
+
+Dark navy or charcoal background.
+Rich red, green, yellow, and blue Ludo colors.
+Subtle gradients.
+Premium cards.
+Smooth transitions.
+Clear typography.
+Large touch targets.
+Rounded corners.
+Attractive dice.
+Distinct active-player indicators.
+Clean Bengali text.
+Clear visual hierarchy.
+Requirements:
+
+Mobile-first design.
+Optimized for Android phones.
+Responsive tablets and desktop layouts.
+No horizontal scrolling on mobile.
+Proper safe-area spacing.
+Accessible contrast.
+Keyboard navigation where appropriate.
+Visible focus indicators.
+Touch-friendly interactions.
+Reduced-motion support.
+No unnecessary audio files.
+No fake controls.
+No buttons that do nothing.
+No broken images or placeholder icons in the finished UI.
+Every interactive control must have a real action.
+
+If an action is unsupported by the backend, disable it appropriately or explain the limitation clearly in Bengali.
+
+8. APPLICATION ARCHITECTURE AND CODE QUALITY
+Organize the code into maintainable modules.
+
+Suggested structure:
+
+src/
+
+app/
+components/
+pages/
+features/auth/
+features/lobby/
+features/ludo/
+features/chat/
+features/gifts/
+features/wallet/
+features/notifications/
+services/api.ts
+services/socket.ts
+types/
+hooks/
+utils/
+styles/
+This is a suggested structure, not a requirement to create unnecessary files.
+
+Implement:
+
+Strong TypeScript types.
+Centralized API handling.
+Centralized Socket.IO lifecycle management.
+Reusable components.
+Appropriate state management.
+Clean event subscriptions and cleanup.
+Duplicate listener prevention.
+Loading and error states.
+Route protection.
+Authentication expiration handling.
+Reconnection logic.
+Consistent Bengali error messages.
+Environment-safe configuration.
+Production build support.
+Avoid:
+
+any everywhere.
+Duplicate API logic.
+Duplicate socket listeners.
+Infinite reconnection loops.
+Memory leaks.
+Hardcoded fake responses.
+Unsafe assumptions about server data.
+Unnecessary dependencies.
+Insecure token handling.
+Swallowing errors without informing the user.
+Use localStorage for the token, username, and current room code as explicitly requested. Never store passwords or payment secrets there.
+
+9. SECURITY REQUIREMENTS
+Frontend security is not a replacement for server security.
+
+Implement:
+
+Safe display of chat messages.
+Input validation.
+Secure API request handling.
+Authentication headers.
+Correct Socket.IO authentication.
+Cleanup after logout.
+No exposure of API secrets.
+No client-side wallet balance manipulation.
+No client-side winner calculation.
+No client-side dice generation.
+No trusting client-submitted game outcomes.
+No fake payment confirmations.
+If the server has security limitations, report them separately. Do not pretend the frontend can fix server-side vulnerabilities.
+
+10. COMPLETE FUNCTIONAL TESTING
+After implementation, run all available validation tools.
+
+At minimum:
+
+Install dependencies.
+Run the TypeScript checks available in the project.
+Run the production build.
+Fix all compilation errors.
+Fix broken imports.
+Fix missing components.
+Fix runtime errors that can be reproduced.
+Test the page navigation.
+Test form validation.
+Test API request handling.
+Test Socket.IO connection and reconnection.
+Test room creation and joining.
+Test waiting-room state updates.
+Test the rendering of all four players.
+Test dice and token interaction using server-provided state.
+Test chat.
+Test gifts and coin-balance acknowledgments.
+Test winner display.
+Test expired sessions.
+Test mobile responsiveness.
+Test empty, loading, success, and error states.
+Test that unsupported features do not falsely report success.
+If a real two-player or four-player test requires additional accounts or browsers, perform it where possible and report what was actually verified.
+
+Do not claim that live multiplayer or payments were tested if they were not.
+
+Do not disable TypeScript checking merely to make the build pass.
+
+11. DEPLOYMENT AND EXPORT
+The frontend must be deployable separately from my existing backend.
+
+Prepare:
+
+Complete source code.
+package.json.
+index.html.
+Vite configuration.
+TypeScript configuration.
+All required source files.
+Styling and assets.
+.env.example if environment configuration is used.
+A working production build.
+A Bengali README.
+Deployment instructions.
+Use the exact backend URL:
+
+https://ludo.8com.shop
+
+Do not deploy changes to my existing backend.
+
+Explain how to:
+
+Download or export the project.
+Install Node.js if required.
+Install project dependencies.
+Run the development server.
+Test the frontend locally.
+Build the production files.
+Deploy the frontend to a suitable hosting provider.
+Configure the correct domain and HTTPS.
+Verify API connectivity.
+Verify Socket.IO connectivity.
+Troubleshoot CORS, WebSocket, authentication, and routing issues.
+Ensure the final frontend hosting configuration supports client-side routes and does not break the existing backend API routes.
+
+12. STRICT COMPLETION CRITERIA
+The project is not complete merely because the main page looks good.
+
+Use a feature checklist and mark every item as one of:
+
+Implemented and verified.
+Implemented but not live-tested.
+Partially implemented.
+Blocked by a missing backend feature.
+Blocked by an external dependency.
+Do not mark a feature complete based on a screenshot or visual appearance alone.
+
+Do not claim 100% completion if any required feature is missing or unverified.
+
+Before finishing, provide:
+
+A summary of what was implemented.
+A list of all created and modified files.
+The result of the production build.
+The result of available tests.
+A list of backend endpoints and Socket.IO events used.
+Any incompatible or missing backend functionality.
+Any remaining external configuration.
+Exact frontend deployment instructions.
+A list of features that were not verified in a live environment.
+FINAL EXECUTION INSTRUCTION
+START NOW.
+
+Inspect the project and the available backend contract. Then build the entire React + TypeScript + Vite Ludo application.
+
+Implement every required screen, every feasible feature, every interaction, every API integration, every game-state rendering component, and every required loading, error, empty, and reconnecting state.
+
+Keep the frontend fully in Bengali.
+
+Use only my existing backend at https://ludo.8com.shop.
+
+Do not stop after planning. Do not stop after making a home screen. Do not stop after making the Ludo board. Do not stop after writing the first set of components.
+
+Continue implementing, building, debugging, and testing until all feasible work is complete.
+
+If you encounter a problem, investigate and fix it rather than abandoning the task. If the problem cannot be fixed without a missing backend capability or external credential, finish all work that can be done and explain the exact blocker.
+
+Deliver the actual complete source code and a production-ready frontend build, with an honest, evidence-based report of what is and is not verified.
+
+My expectation is a complete, polished, functional application—not a prototype, not a partial implementation, and not merely a set of instructions.
